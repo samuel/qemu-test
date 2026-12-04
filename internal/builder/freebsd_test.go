@@ -137,6 +137,8 @@ func TestLoaderRC(t *testing.T) {
 	got := LoaderRC("comconsole", "/boot/kernel/kernel", []string{"/boot/kernel/virtio_random.ko"}, "/boot/root.iso")
 	want := `set console=comconsole
 set boot_serial=YES
+set kern.panic_reboot_wait_time=0
+set debug.debugger_on_panic=0
 set init_path=/init
 set vfs.root.mountfrom=cd9660:/dev/md0
 load /boot/kernel/kernel

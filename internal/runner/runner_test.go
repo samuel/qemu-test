@@ -118,3 +118,23 @@ func TestParseMemBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestUserSetFirmware(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{nil, false},
+		{[]string{"-smp", "2", "-cpu", "max"}, false},
+		{[]string{"-bios", "/fw.fd"}, true},
+		{[]string{"-pflash", "/fw.fd"}, true},
+		{[]string{"-drive", "if=pflash,format=raw,file=/fw.fd"}, true},
+		{[]string{"-drive", "if=virtio,file=disk.img"}, false},
+		{[]string{"-drive"}, false},
+	}
+	for _, c := range cases {
+		if got := userSetFirmware(c.args); got != c.want {
+			t.Errorf("userSetFirmware(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
+}

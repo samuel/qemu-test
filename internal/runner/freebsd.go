@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"debug/pe"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -27,6 +28,9 @@ var freebsdModules = []string{"virtio_random.ko"}
 // image carrying the loader as the removable-media boot file, its loader.rc,
 // the kernel, the modules, and the root ISO.
 func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, binary string, config map[string]string, guestDirs []string) (string, error) {
+	if err := checkLoaderArch(env.LoaderPath, a.GOARCH); err != nil {
+		return "", err
+	}
 	files := []builder.ImageFile{
 		{Name: "init", Data: initBin, Mode: 0o755},
 		{Name: "tests", Src: binary, Mode: 0o755},
@@ -78,4 +82,26 @@ func rootDirs(guestDirs []string) []string {
 		}
 	}
 	return dirs
+}
+
+// efiMachines maps a GOARCH to the PE machine type of its EFI applications.
+var efiMachines = map[string]uint16{
+	"amd64": pe.IMAGE_FILE_MACHINE_AMD64,
+	"arm64": pe.IMAGE_FILE_MACHINE_ARM64,
+}
+
+// checkLoaderArch rejects a loader built for another architecture, which the
+// firmware would fail to start before falling through to network boot and
+// leaving the run to time out.
+func checkLoaderArch(loader, goarch string) error {
+	f, err := pe.Open(loader)
+	if err != nil {
+		return fmt.Errorf("loader %s: %w", loader, err)
+	}
+	//nolint:errcheck // read-only file; nothing to flush on close.
+	defer f.Close()
+	if want, ok := efiMachines[goarch]; ok && f.Machine != want {
+		return fmt.Errorf("loader %s is for PE machine %#x, not %s (%#x); is the bundle for another architecture?", loader, f.Machine, goarch, want)
+	}
+	return nil
 }

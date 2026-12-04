@@ -110,7 +110,8 @@ func findFirmwareIn(dirs []string, name string) (string, bool) {
 
 // findFirmware locates the named qemu firmware blob (e.g. an edk2 image) for the
 // given qemu binary, searching next to the binary and in common system dirs.
-func findFirmware(qemuBinary, name string) (string, error) {
+// hint is the qemu argument that would supply the blob instead.
+func findFirmware(qemuBinary, name, hint string) (string, error) {
 	bin, err := exec.LookPath(qemuBinary)
 	if err == nil {
 		if resolved, e := filepath.EvalSymlinks(bin); e == nil {
@@ -121,7 +122,23 @@ func findFirmware(qemuBinary, name string) (string, error) {
 	if p, ok := findFirmwareIn(dirs, name); ok {
 		return p, nil
 	}
-	return "", fmt.Errorf("firmware %q not found in %v; install it or pass it with -qemu.arg \"-bios /path/to/%s\"", name, dirs, name)
+	return "", fmt.Errorf("firmware %q not found in %v; install it or pass it with -qemu.arg %q", name, dirs, hint)
+}
+
+// userSetFirmware reports whether the user's qemu args already supply firmware:
+// -bios, -pflash, or a -drive with if=pflash.
+func userSetFirmware(args []string) bool {
+	for i, arg := range args {
+		switch arg {
+		case "-bios", "-pflash":
+			return true
+		case "-drive":
+			if i+1 < len(args) && slices.Contains(strings.Split(args[i+1], ","), "if=pflash") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Run packs the binary into a guest boot image, boots qemu, and returns the
@@ -142,11 +159,15 @@ func Run(ctx context.Context, o Options) (int, error) {
 	}
 
 	// Locate the arch's firmware blob (also fail fast), unless the user supplied
-	// their own -bios via -qemu.arg.
+	// their own via -qemu.arg.
 	var firmwarePath string
-	if a.Firmware != "" && !slices.Contains(o.QEMUArgs, "-bios") {
+	if a.Firmware != "" && !userSetFirmware(o.QEMUArgs) {
+		hint := "-bios /path/to/" + a.Firmware
+		if a.GOOS == "freebsd" {
+			hint = "-drive if=pflash,format=raw,readonly=on,file=/path/to/" + a.Firmware
+		}
 		var err error
-		if firmwarePath, err = findFirmware(a.QEMUBinary, a.Firmware); err != nil {
+		if firmwarePath, err = findFirmware(a.QEMUBinary, a.Firmware, hint); err != nil {
 			return 0, err
 		}
 	}

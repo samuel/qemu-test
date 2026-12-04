@@ -218,7 +218,7 @@ func BuildESP(out string, files []ImageFile) error {
 }
 
 // LoaderRC returns a /boot/loader.rc command script for the FreeBSD loader. It
-// selects the console, points the kernel at the root image and /init, loads the
+// selects the console, makes a panic reboot at once, points the kernel at the root image and /init, loads the
 // kernel, modules (paths on the boot disk), and root image, and boots.
 func LoaderRC(console, kernel string, modules []string, rootImage string) string {
 	var b strings.Builder
@@ -226,6 +226,10 @@ func LoaderRC(console, kernel string, modules []string, rootImage string) string
 	if console == "comconsole" {
 		b.WriteString("set boot_serial=YES\n")
 	}
+	// Reboot at once on a panic, rather than waiting 15 s or entering the
+	// debugger, so qemu (-no-reboot) exits with the console tail.
+	b.WriteString("set kern.panic_reboot_wait_time=0\n")
+	b.WriteString("set debug.debugger_on_panic=0\n")
 	b.WriteString("set init_path=/init\n")
 	b.WriteString("set vfs.root.mountfrom=cd9660:/dev/md0\n")
 	fmt.Fprintf(&b, "load %s\n", kernel)
