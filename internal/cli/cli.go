@@ -118,8 +118,6 @@ func (v *vmFlags) validateGuest(goos string) error {
 		return nil
 	}
 	switch {
-	case len(v.modules) != 0:
-		return fmt.Errorf("-module is not supported for %s guests", goos)
 	case v.cmdline != "":
 		return fmt.Errorf("-append is not supported for %s guests", goos)
 	case v.kernel != "":

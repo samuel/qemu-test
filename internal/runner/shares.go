@@ -44,17 +44,22 @@ func shareTag(i int) string { return fmt.Sprintf("share%d", i) }
 func shareQEMUArgs(shares []Share) []string {
 	var args []string
 	for i, s := range shares {
-		tag := shareTag(i)
-		// qemu option values escape a literal comma by doubling it.
-		fsdev := "local,id=" + tag + ",path=" + strings.ReplaceAll(s.HostPath, ",", ",,")
-		if s.ReadOnly {
-			fsdev += ",security_model=none,readonly=on"
-		} else {
-			fsdev += ",security_model=mapped-xattr"
-		}
-		args = append(args, "-fsdev", fsdev, "-device", "virtio-9p-pci,fsdev="+tag+",mount_tag="+tag)
+		args = append(args, fsdevArgs(shareTag(i), s.HostPath, s.ReadOnly)...)
 	}
 	return args
+}
+
+// fsdevArgs returns the fsdev/device pair exposing hostPath over virtio-9p with
+// the given mount tag.
+func fsdevArgs(tag, hostPath string, readOnly bool) []string {
+	// qemu option values escape a literal comma by doubling it.
+	fsdev := "local,id=" + tag + ",path=" + strings.ReplaceAll(hostPath, ",", ",,")
+	if readOnly {
+		fsdev += ",security_model=none,readonly=on"
+	} else {
+		fsdev += ",security_model=mapped-xattr"
+	}
+	return []string{"-fsdev", fsdev, "-device", "virtio-9p-pci,fsdev=" + tag + ",mount_tag=" + tag}
 }
 
 // shareList renders test-shares.txt for the guest init: one

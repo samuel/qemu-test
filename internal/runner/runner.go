@@ -228,25 +228,19 @@ func Run(ctx context.Context, o Options) (int, error) {
 		UserSetCPU:   slices.Contains(o.QEMUArgs, "-cpu"),
 		ExtraCmdline: o.ExtraCmdline,
 	}
-	var shareArgs []string
+	shareArgs := shareQEMUArgs(shares)
 	switch a.GOOS {
 	case "freebsd":
-		guestDirs := make([]string, 0, len(shares)+1)
-		for _, sh := range shares {
-			guestDirs = append(guestDirs, sh.GuestPath)
-		}
-		if o.WorkDir != "" {
-			guestDirs = append(guestDirs, o.WorkDir)
-		}
-		if bc.DiskPath, err = writeFreeBSDDisk(tempPath, a, env, initBin, o.Binary, o.Mem, config, guestDirs); err != nil {
+		var modArgs []string
+		if bc.DiskPath, modArgs, err = writeFreeBSDDisk(tempPath, a, env, initBin, o, shares, config); err != nil {
 			return 0, err
 		}
+		shareArgs = append(shareArgs, modArgs...)
 	default:
 		if bc.InitrdPath, err = writeLinuxInitramfs(tempPath, o, env, shares, initBin, bin, config); err != nil {
 			return 0, err
 		}
 		bc.KernelPath, bc.DTBPath = env.KernelPath, env.DTBPath
-		shareArgs = shareQEMUArgs(shares)
 	}
 	qemuArgs := slices.Concat(o.QEMUArgs, shareArgs, a.BootArgs(bc))
 	slog.Debug("Running qemu", "binary", a.QEMUBinary, "args", qemuArgs)

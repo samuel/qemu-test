@@ -51,7 +51,7 @@ func TestValidateGuest(t *testing.T) {
 	}{
 		{"linux allows all", vmFlags{modules: MultiStringFlag{"xhci_pci"}, cmdline: "quiet", kernel: "k"}, "linux", ""},
 		{"freebsd plain", vmFlags{bundle: "b"}, "freebsd", ""},
-		{"freebsd -module", vmFlags{modules: MultiStringFlag{"xhci_pci"}}, "freebsd", "-module"},
+		{"freebsd -module", vmFlags{modules: MultiStringFlag{"if_em"}}, "freebsd", ""},
 		{"freebsd -append", vmFlags{cmdline: "quiet"}, "freebsd", "-append"},
 		{"freebsd -kernel", vmFlags{kernel: "k"}, "freebsd", "-kernel"},
 	}

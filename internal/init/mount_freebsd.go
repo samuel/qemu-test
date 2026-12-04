@@ -14,7 +14,7 @@ import (
 // mountfs mounts a tmpfs on /tmp. The kernel already mounted devfs on /dev, and
 // the root image is read-only, so /tmp must exist in it.
 func mountfs() error {
-	if err := nmount("tmpfs", "/tmp", "tmpfs"); err != nil && !errors.Is(err, unix.EBUSY) {
+	if err := nmount("tmpfs", "/tmp", "tmpfs", 0); err != nil && !errors.Is(err, unix.EBUSY) {
 		return fmt.Errorf("tmpfs on /tmp: %w", err)
 	}
 	writableTops["/tmp"] = true
@@ -35,7 +35,7 @@ func makeDir(p string) error {
 	top, _, _ := strings.Cut(strings.TrimPrefix(filepath.Clean(p), "/"), "/")
 	top = "/" + top
 	if top != "/" && !writableTops[top] {
-		if err := nmount("tmpfs", top, "tmpfs"); err != nil {
+		if err := nmount("tmpfs", top, "tmpfs", 0); err != nil {
 			return fmt.Errorf("tmpfs on %s: %w", top, err)
 		}
 		writableTops[top] = true
@@ -44,7 +44,8 @@ func makeDir(p string) error {
 }
 
 // nmount mounts from on path as fstype with nmount(2), which x/sys does not wrap.
-func nmount(from, path, fstype string) error {
+// flags are MNT_* flags.
+func nmount(from, path, fstype string, flags int) error {
 	opts := []string{"fstype", fstype, "fspath", path, "from", from}
 	iov := make([]unix.Iovec, len(opts))
 	for i, o := range opts {
@@ -55,17 +56,18 @@ func nmount(from, path, fstype string) error {
 		iov[i].Base = &b[0]
 		iov[i].SetLen(len(b))
 	}
-	_, _, errno := unix.Syscall(unix.SYS_NMOUNT, uintptr(unsafe.Pointer(&iov[0])), uintptr(len(iov)), 0)
+	_, _, errno := unix.Syscall(unix.SYS_NMOUNT, uintptr(unsafe.Pointer(&iov[0])), uintptr(len(iov)), uintptr(flags))
 	if errno != 0 {
 		return errno
 	}
 	return nil
 }
 
-// mountShares warns for each share in test-shares.txt, one
-// "tag<TAB>guest path<TAB>ro|rw" per line: FreeBSD guests do not mount shares.
-// Each guest path is left as an empty directory, so the binary still runs with
-// paths that resolve.
+// mountShares mounts the virtio-9p shares listed in test-shares.txt, one
+// "tag<TAB>guest path<TAB>ro|rw" per line, with p9fs, which the loader
+// preloads. A share that cannot mount leaves an empty directory at its path, so
+// the binary still runs with paths that resolve; the host is warned that the
+// contents are missing.
 func mountShares() error {
 	lines, err := readLines("test-shares.txt")
 	if err != nil {
@@ -76,12 +78,18 @@ func mountShares() error {
 		if len(f) != 3 {
 			return fmt.Errorf("malformed test-shares.txt line %q", line)
 		}
-		path := f[1]
+		tag, path, mode := f[0], f[1], f[2]
 		if err := makeDir(path); err != nil {
 			warn("share %s: mkdir: %v", path, err)
 			continue
 		}
-		warn("share %s not mounted (unsupported on FreeBSD); using an empty directory", path)
+		var flags int
+		if mode == "ro" {
+			flags = unix.MNT_RDONLY
+		}
+		if err := nmount(tag, path, "p9fs", flags); err != nil {
+			warn("share %s not mounted (%v); using an empty directory", path, err)
+		}
 	}
 	return nil
 }

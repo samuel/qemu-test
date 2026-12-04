@@ -144,8 +144,8 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-qemu.device <dev>` | | Add a qemu `-device`; repeatable |
 | `-qemu.arg <arg>` | | Pass a raw argument to qemu; repeatable |
 
-The `test` wrapper accepts the same flags plus `-os <goos>` and `-arch <goarch>`. `-module`,
-`-append`, and `-kernel` apply only to Linux guests and are rejected for FreeBSD.
+The `test` wrapper accepts the same flags plus `-os <goos>` and `-arch <goarch>`. `-append` and
+`-kernel` apply only to Linux guests and are rejected for FreeBSD.
 
 ## Kernels, bundles & modules
 
@@ -334,7 +334,8 @@ share adds `9p` and `9pnet_virtio` (and their dependencies) to the module load l
 automatically; where 9p is built in, those requests are skipped. The default `arm` and
 `riscv64` bundles have **no 9p at all**. There, each share path still exists in the guest as an
 empty directory, so the binary runs, but `testdata/` is missing and written files are lost. The
-tool logs a warning per share.
+tool logs a warning per share. FreeBSD guests mount shares with `p9fs`, which the loader
+preloads.
 
 ### QEMU devices and raw arguments
 
@@ -422,22 +423,24 @@ The default bundle comes from FreeBSD's **pkgbase** packages on pkg.freebsd.org:
 `FreeBSD-bootloader` and the GENERIC kernel and its modules from `FreeBSD-kernel-generic`, from
 the newest release (not a pinned version; `-refresh` picks up a newer release or patch level).
 `-bundle` accepts a FreeBSD bundle: a directory or tarball with `loader.efi`, `kernel`, and an
-optional `modules/` of `.ko` files.
+optional `modules/` of `.ko` files (with `linker.hints` for `-module` dependencies).
 
 qemu cannot boot a FreeBSD kernel directly, so the tool builds two images per run instead of an
 initramfs: a read-only ISO 9660 root holding `init`, the binary, and its `test-*.txt` files, and
 an EFI system partition holding the loader, a generated `/boot/loader.rc`, the kernel, and the
-root ISO. qemu boots edk2 firmware (attached as a read-only `pflash` drive; pass your own with
+root ISO, plus `virtio_random.ko`, `p9fs.ko`, and `virtio_p9fs.ko` for the loader to preload.
+qemu boots edk2 firmware (attached as a read-only `pflash` drive; pass your own with
 `-qemu.arg "-drive if=pflash,..."`), which runs the loader, which loads the kernel and the root
 image into memory. A kernel panic reboots at once, so the run ends with the panic in the console
 tail.
 
 Limitations:
 
-- **No shares.** The working directory and any share path exist as empty, writable directories,
-  so `testdata/` is missing and written files are lost; the tool logs a warning per share.
-- **No `-module`, `-append`, or `-kernel`.** The loader loads `virtio_random.ko` (for the
-  virtio-rng device) when the bundle has it.
+- **`-module` loads by kldload name** (e.g. `-module ng_ether`), in the guest: the bundle's
+  `modules/` directory is shared read-only at `/boot/modules`, and the kernel loads each
+  module's dependencies itself through `linker.hints`. A module already loaded or built into
+  the kernel is fine; one that cannot be found fails the run.
+- **No `-append` or `-kernel`.**
 - The root image is held in guest memory, so a very large test binary needs more `-mem`; the
   tool warns when it is a quarter of `-mem` or more. arm64 edk2 needs at least 128 MB.
 - Booting takes about 10–15 s under TCG emulation (KVM is untested with FreeBSD guests).
@@ -576,13 +579,18 @@ and the index are cached; `-refresh` picks up a new release or patch level. The 
     {
       "freebsd": {"mirror": "https://pkg.freebsd.org", "arch": "amd64", "package": "FreeBSD-kernel-generic"},
       "archive": true,
-      "files": {"boot/kernel/kernel": "kernel", "boot/kernel/*.ko": "modules/"}
+      "files": {
+        "boot/kernel/kernel": "kernel",
+        "boot/kernel/*.ko": "modules/",
+        "boot/kernel/linker.hints": "modules/linker.hints"
+      }
     }
   ]
 }
 ```
 
-A FreeBSD bundle (default or `-bundle`) holds `loader.efi`, `kernel`, and optionally `modules/`.
+A FreeBSD bundle (default or `-bundle`) holds `loader.efi`, `kernel`, and optionally `modules/`
+(the `.ko` files and `linker.hints`).
 
 ### Selection semantics
 

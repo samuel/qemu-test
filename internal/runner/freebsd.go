@@ -16,24 +16,54 @@ import (
 	"samuelks.com/qemu-test/internal/builder"
 )
 
-// freebsdModules are loaded by the loader when the bundle carries them.
+// loaderModules are preloaded by the loader when the bundle carries them.
 // virtio_random feeds the virtio-rng device BootArgs attaches to the kernel's
-// entropy pool.
-var freebsdModules = []string{"virtio_random.ko"}
+// entropy pool; p9fs and virtio_p9fs mount the shares and the modules directory.
+var loaderModules = []string{"virtio_random", "p9fs", "virtio_p9fs"}
 
-// writeFreeBSDDisk builds the FreeBSD boot disk in dir and returns its path. The
-// root ISO holds init, the binary as /tests, the config files, and the
-// top-level directories of guestDirs (the init mounts a tmpfs on each to create
-// the rest, since the root is read-only). The disk is an EFI system partition
-// image carrying the loader as the removable-media boot file, its loader.rc,
-// the kernel, the modules, and the root ISO.
-func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, binary, mem string, config map[string]string, guestDirs []string) (string, error) {
+const (
+	// modulesTag is the 9p tag of the bundle's modules directory, which the guest
+	// mounts at modulesGuestDir to kldload the -module requests.
+	modulesTag      = "modules"
+	modulesGuestDir = "/boot/modules"
+)
+
+// writeFreeBSDDisk builds the FreeBSD boot disk in dir and returns its path,
+// plus the qemu args sharing the bundle's modules directory when -module asked
+// for modules. The root ISO holds init, the binary as /tests, the config files,
+// and the top-level directories of the share paths and the cwd (the init mounts
+// a tmpfs on each to create the rest, since the root is read-only). The disk is
+// an EFI system partition image carrying the loader as the removable-media boot
+// file, its loader.rc, the kernel, the preloaded modules, and the root ISO.
+func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, o Options, shares []Share, config map[string]string) (string, []string, error) {
 	if err := checkLoaderArch(env.LoaderPath, a.GOARCH); err != nil {
-		return "", err
+		return "", nil, err
 	}
+	guestDirs := make([]string, 0, len(shares)+2)
+	for _, sh := range shares {
+		guestDirs = append(guestDirs, sh.GuestPath)
+	}
+	if o.WorkDir != "" {
+		guestDirs = append(guestDirs, o.WorkDir)
+	}
+
+	// -module requests are kldloaded in the guest from the bundle's modules
+	// directory, shared read-only; the kernel resolves their dependencies.
+	var modArgs []string
+	config["test-modules.txt"] = ""
+	if len(o.Modules) != 0 {
+		if env.ModulesPath == "" {
+			slog.Debug("bundle has no modules directory; modules presumed built in (not loaded)", "modules", o.Modules)
+		} else {
+			config["test-modules.txt"] = strings.Join(o.Modules, "\n")
+			modArgs = fsdevArgs(modulesTag, env.ModulesPath, true)
+			guestDirs = append(guestDirs, modulesGuestDir)
+		}
+	}
+
 	files := []builder.ImageFile{
 		{Name: "init", Data: initBin, Mode: 0o755},
-		{Name: "tests", Src: binary, Mode: 0o755},
+		{Name: "tests", Src: o.Binary, Mode: 0o755},
 	}
 	for _, name := range slices.Sorted(maps.Keys(config)) {
 		files = append(files, builder.ImageFile{Name: name, Data: []byte(config[name]), Mode: 0o644})
@@ -41,10 +71,10 @@ func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, bin
 	rootISO := filepath.Join(dir, "root.iso")
 	slog.Debug("Building root ISO")
 	if err := builder.BuildRootISO(rootISO, files, rootDirs(guestDirs), dir); err != nil {
-		return "", fmt.Errorf("build root image: %w", err)
+		return "", nil, fmt.Errorf("build root image: %w", err)
 	}
 	if st, err := os.Stat(rootISO); err == nil {
-		warnGuestMemory("the root image (the loader preloads it into guest memory)", st.Size(), mem)
+		warnGuestMemory("the root image (the loader preloads it into guest memory)", st.Size(), o.Mem)
 	}
 
 	const kernel = "/boot/kernel/kernel"
@@ -54,14 +84,14 @@ func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, bin
 		{Name: "boot/root.iso", Src: rootISO},
 	}
 	var mods []string
-	for _, m := range freebsdModules {
-		src := filepath.Join(env.ModulesPath, m)
+	for _, m := range loaderModules {
+		src := filepath.Join(env.ModulesPath, m+".ko")
 		if _, err := os.Stat(src); env.ModulesPath == "" || err != nil {
 			slog.Debug("module not in bundle (not loaded)", "module", m)
 			continue
 		}
-		esp = append(esp, builder.ImageFile{Name: "boot/kernel/" + m, Src: src})
-		mods = append(mods, "/boot/kernel/"+m)
+		esp = append(esp, builder.ImageFile{Name: "boot/kernel/" + m + ".ko", Src: src})
+		mods = append(mods, "/boot/kernel/"+m+".ko")
 	}
 	rc := builder.LoaderRC(a.Console, kernel, mods, "/boot/root.iso")
 	esp = append(esp, builder.ImageFile{Name: "boot/loader.rc", Data: []byte(rc)})
@@ -69,9 +99,9 @@ func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, bin
 	espPath := filepath.Join(dir, "esp.img")
 	slog.Debug("Building boot disk")
 	if err := builder.BuildESP(espPath, esp); err != nil {
-		return "", fmt.Errorf("build boot disk: %w", err)
+		return "", nil, fmt.Errorf("build boot disk: %w", err)
 	}
-	return espPath, nil
+	return espPath, modArgs, nil
 }
 
 // rootDirs returns the directories the root ISO carries: /dev for devfs, /tmp,

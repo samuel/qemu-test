@@ -305,7 +305,8 @@ var linuxArches = map[string]Arch{
 
 // freebsdBundleConfig is the default FreeBSD boot bundle for a pkgbase
 // architecture: loader_simp.efi from FreeBSD-bootloader, and the GENERIC kernel
-// and its modules from FreeBSD-kernel-generic, both from the newest release.
+// and its modules (with linker.hints, which kldload uses to find them and their
+// dependencies) from FreeBSD-kernel-generic, both from the newest release.
 func freebsdBundleConfig(pkgArch string) *bundler.Config {
 	ref := func(pkg string) *bundler.FreeBSDPkgRef {
 		return &bundler.FreeBSDPkgRef{Mirror: "https://pkg.freebsd.org", Arch: pkgArch, Package: pkg}
@@ -321,8 +322,9 @@ func freebsdBundleConfig(pkgArch string) *bundler.Config {
 				FreeBSD: ref("FreeBSD-kernel-generic"),
 				Archive: true,
 				Files: map[string]string{
-					"boot/kernel/kernel": "kernel",
-					"boot/kernel/*.ko":   "modules/",
+					"boot/kernel/kernel":       "kernel",
+					"boot/kernel/*.ko":         "modules/",
+					"boot/kernel/linker.hints": "modules/linker.hints",
 				},
 			},
 		},
