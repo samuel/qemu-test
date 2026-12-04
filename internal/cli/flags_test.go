@@ -2,6 +2,7 @@ package cli
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,30 @@ func TestParseRawQemuArgs(t *testing.T) {
 				t.Fatalf("parseRawQemuArgs(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestValidateGuest(t *testing.T) {
+	cases := []struct {
+		name    string
+		vm      vmFlags
+		goos    string
+		wantErr string
+	}{
+		{"linux allows all", vmFlags{modules: MultiStringFlag{"xhci_pci"}, cmdline: "quiet", kernel: "k"}, "linux", ""},
+		{"freebsd plain", vmFlags{bundle: "b"}, "freebsd", ""},
+		{"freebsd -module", vmFlags{modules: MultiStringFlag{"xhci_pci"}}, "freebsd", "-module"},
+		{"freebsd -append", vmFlags{cmdline: "quiet"}, "freebsd", "-append"},
+		{"freebsd -kernel", vmFlags{kernel: "k"}, "freebsd", "-kernel"},
+	}
+	for _, c := range cases {
+		err := c.vm.validateGuest(c.goos)
+		if c.wantErr == "" {
+			if err != nil {
+				t.Errorf("%s: validateGuest = %v, want nil", c.name, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("%s: validateGuest = %v, want an error mentioning %s", c.name, err, c.wantErr)
+		}
 	}
 }

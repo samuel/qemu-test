@@ -6,34 +6,51 @@ import (
 	"fmt"
 )
 
-// detectArch returns the GOARCH of the Linux executable at path, read from its
-// ELF header, so the guest architecture follows the binary. It rejects files the
-// guest could not run: anything that is not an ELF executable, and dynamically
-// linked binaries, since the guest has no dynamic loader or libraries.
-func detectArch(path string) (string, error) {
+// detectTarget returns the GOOS and GOARCH of the executable at path, read from
+// its ELF header, so the guest OS and architecture follow the binary. It rejects
+// files the guest could not run: anything that is not a Linux or FreeBSD ELF
+// executable, and dynamically linked binaries, since the guest has no dynamic
+// loader or libraries.
+func detectTarget(path string) (goos, goarch string, err error) {
 	f, err := elf.Open(path)
 	if err != nil {
 		if _, ok := errors.AsType[*elf.FormatError](err); ok {
-			return "", fmt.Errorf("%s is not a Linux ELF executable (build with GOOS=linux)", path)
+			return "", "", fmt.Errorf("%s is not an ELF executable (build with GOOS=linux or GOOS=freebsd)", path)
 		}
-		return "", err
+		return "", "", err
 	}
 	//nolint:errcheck // read-only file; nothing to flush on close.
 	defer f.Close()
 
 	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
-		return "", fmt.Errorf("%s is not an executable (ELF type %s)", path, f.Type)
+		return "", "", fmt.Errorf("%s is not an executable (ELF type %s)", path, f.Type)
 	}
 	for _, p := range f.Progs {
 		if p.Type == elf.PT_INTERP {
-			return "", fmt.Errorf("%s is dynamically linked; the guest has no dynamic loader (build with CGO_ENABLED=0)", path)
+			return "", "", fmt.Errorf("%s is dynamically linked; the guest has no dynamic loader (build with CGO_ENABLED=0)", path)
 		}
 	}
-	goarch, ok := elfGOARCH(f.Machine, f.Class, f.Data)
+	goos, ok := elfGOOS(f.OSABI)
 	if !ok {
-		return "", fmt.Errorf("%s: unsupported ELF machine %s (%s, %s)", path, f.Machine, f.Class, f.Data)
+		return "", "", fmt.Errorf("%s: unsupported ELF OS ABI %s (build with GOOS=linux or GOOS=freebsd)", path, f.OSABI)
 	}
-	return goarch, nil
+	goarch, ok = elfGOARCH(f.Machine, f.Class, f.Data)
+	if !ok {
+		return "", "", fmt.Errorf("%s: unsupported ELF machine %s (%s, %s)", path, f.Machine, f.Class, f.Data)
+	}
+	return goos, goarch, nil
+}
+
+// elfGOOS maps an ELF header's OS ABI to a GOOS. Go's linker marks FreeBSD
+// binaries ELFOSABI_FREEBSD and leaves Linux binaries at ELFOSABI_NONE.
+func elfGOOS(abi elf.OSABI) (string, bool) {
+	switch abi {
+	case elf.ELFOSABI_NONE, elf.ELFOSABI_LINUX:
+		return "linux", true
+	case elf.ELFOSABI_FREEBSD:
+		return "freebsd", true
+	}
+	return "", false
 }
 
 // elfGOARCH maps an ELF header's machine, word size, and byte order to a GOARCH.

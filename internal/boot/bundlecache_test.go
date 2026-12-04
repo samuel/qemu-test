@@ -105,7 +105,7 @@ func TestResolveBundleLocalDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mod, "modules.dep"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env, err := resolveBundle(context.Background(), arch.Arch{Name: "x"}, dir, false, t.TempDir())
+	env, err := resolveBundle(context.Background(), arch.Arch{GOOS: "linux", GOARCH: "amd64"}, dir, false, t.TempDir())
 	if err != nil {
 		t.Fatalf("resolveBundle: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestBundleEnvModulesWithoutModulesDep(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rel, "usbcore.ko"), []byte("ko"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env, err := bundleEnv(arch.Arch{Name: "x"}, dir)
+	env, err := bundleEnv(arch.Arch{GOOS: "linux", GOARCH: "amd64"}, dir)
 	if err != nil {
 		t.Fatalf("bundleEnv: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestBundleEnvLibModulesAndDTBOverrides(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dtb", "board.dtb"), []byte("dtb"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := arch.Arch{Name: "x", BundleKernelPath: "Image", BundleDTBPath: "dtb/board.dtb"}
+	a := arch.Arch{GOOS: "linux", GOARCH: "amd64", BundleKernelPath: "Image", BundleDTBPath: "dtb/board.dtb"}
 	env, err := bundleEnv(a, dir)
 	if err != nil {
 		t.Fatalf("bundleEnv: %v", err)

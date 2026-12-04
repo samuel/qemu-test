@@ -82,11 +82,11 @@ qemu-test test -smp 4 -- -v -run TestFoo ./pkg    # VM flag, then go test flags
 
 **3. Automatically, with no `-exec` at all.** When cross-compiling, the go command runs binaries
 through a program named `go_$GOOS_$GOARCH_exec` if one is on `PATH`. `qemu-test install-exec`
-creates those symlinks for every supported arch (in the given directory, or beside the
+creates those symlinks for every supported target (in the given directory, or beside the
 `qemu-test` executable when none is given):
 
 ```sh
-qemu-test install-exec ~/bin                 # ~/bin/go_linux_<arch>_exec -> qemu-test
+qemu-test install-exec ~/bin                 # ~/bin/go_<os>_<arch>_exec -> qemu-test
 GOOS=linux GOARCH=riscv64 go test ./...      # runs in a VM
 ```
 

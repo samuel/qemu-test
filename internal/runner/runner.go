@@ -137,7 +137,10 @@ func Run(ctx context.Context, o Options) (int, error) {
 	a := o.Arch
 	// Fail fast (before the expensive build) if the arch's emulator is missing.
 	if _, err := exec.LookPath(a.QEMUBinary); err != nil {
-		return 0, fmt.Errorf("qemu binary %q not found for arch %s (install it via your package manager): %w", a.QEMUBinary, a.Name, err)
+		return 0, fmt.Errorf("qemu binary %q not found for %s (install it via your package manager): %w", a.QEMUBinary, a, err)
+	}
+	if a.GOOS != "linux" {
+		return 0, fmt.Errorf("booting %s guests is not supported yet", a.GOOS)
 	}
 
 	// Locate the arch's firmware blob (also fail fast), unless the user supplied
@@ -206,7 +209,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 	}
 	extraFiles["test-modules.txt"] = strings.NewReader(strings.Join(modPaths, "\n"))
 
-	initBin, err := buildInit(ctx, a.GOARCH, o.EmbedFiles, tempPath)
+	initBin, err := buildInit(ctx, builder.Target{GOOS: a.GOOS, GOARCH: a.GOARCH}, o.EmbedFiles, tempPath)
 	if err != nil {
 		return 0, err
 	}
@@ -519,15 +522,15 @@ func parseMemBytes(mem string) (int64, bool) {
 	return n * mult, true
 }
 
-// buildInit returns the guest init compiled for goarch. The embedded source is
+// buildInit returns the guest init compiled for target. The embedded source is
 // copied into workDir and built there, so the build works from any directory;
-// the result is cached by arch and source hash, since each `go test -exec`
+// the result is cached by target and source hash, since each `go test -exec`
 // package run is a separate invocation.
-func buildInit(ctx context.Context, goarch string, efs embed.FS, workDir string) ([]byte, error) {
+func buildInit(ctx context.Context, target builder.Target, efs embed.FS, workDir string) ([]byte, error) {
 	var cachePath string
 	if dir, err := cache.CacheDir(); err != nil {
 		slog.Debug("init cache unavailable", "err", err)
-	} else if key, err := initKey(goarch, efs); err != nil {
+	} else if key, err := initKey(target, efs); err != nil {
 		return nil, err
 	} else {
 		cachePath = filepath.Join(dir, key+cache.InitExt)
@@ -545,9 +548,8 @@ func buildInit(ctx context.Context, goarch string, efs embed.FS, workDir string)
 	if err := copyEmbedFS(root, efs); err != nil {
 		return nil, fmt.Errorf("failed to copy embed files: %w", err)
 	}
-	slog.Debug("Building init", "goarch", goarch)
+	slog.Debug("Building init", "goos", target.GOOS, "goarch", target.GOARCH)
 	var buf bytes.Buffer
-	target := builder.Target{GOOS: "linux", GOARCH: goarch}
 	if err := builder.GoBuild(ctx, &buf, target, filepath.Join(workDir, "internal", "init")); err != nil {
 		return nil, fmt.Errorf("failed to build init: %w", err)
 	}
@@ -559,10 +561,10 @@ func buildInit(ctx context.Context, goarch string, efs embed.FS, workDir string)
 	return buf.Bytes(), nil
 }
 
-// initKey hashes the target arch and the embedded init source into a cache key.
-func initKey(goarch string, efs embed.FS) (string, error) {
+// initKey hashes the target and the embedded init source into a cache key.
+func initKey(target builder.Target, efs embed.FS) (string, error) {
 	h := sha256.New()
-	_, _ = fmt.Fprintf(h, "%s\n", goarch)
+	_, _ = fmt.Fprintf(h, "%s/%s\n", target.GOOS, target.GOARCH)
 	err := fs.WalkDir(efs, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 
 	"samuelks.com/qemu-test/internal/arch"
@@ -15,12 +16,13 @@ import (
 
 // testCommand implements "qemu-test test": a thin wrapper that runs
 // `go test -exec "qemu-test <vm flags>" <go test args>` cross-compiling for the
-// guest (GOOS=linux, GOARCH from -arch, CGO_ENABLED=0). Returns go test's exit
-// code.
+// guest (GOOS from -os, GOARCH from -arch, CGO_ENABLED=0). Returns go test's
+// exit code.
 func testCommand(args []string) int {
 	fs := flag.NewFlagSet("qemu-test test", flag.ContinueOnError)
 	var vm vmFlags
 	vm.register(fs)
+	flagOS := fs.String("os", defaultGuestOS(), "Guest OS (GOOS name): "+strings.Join(arch.OSes(), ", "))
 	flagArch := fs.String("arch", cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH), "Guest architecture (GOARCH name)")
 	fs.Usage = func() { testUsage(fs) }
 	if err := fs.Parse(args); err != nil {
@@ -32,7 +34,10 @@ func testCommand(args []string) int {
 	if err := vm.validate(); err != nil {
 		return fail(2, err)
 	}
-	if _, err := arch.Lookup(*flagArch); err != nil {
+	if _, err := arch.Lookup(*flagOS, *flagArch); err != nil {
+		return fail(2, err)
+	}
+	if err := vm.validateGuest(*flagOS); err != nil {
 		return fail(2, err)
 	}
 
@@ -41,6 +46,7 @@ func testCommand(args []string) int {
 	if n := len(vmArgs); n > 0 && vmArgs[n-1] == "--" {
 		vmArgs = vmArgs[:n-1]
 	}
+	vmArgs = dropFlag(fs, vmArgs, "os")
 	vmArgs = dropFlag(fs, vmArgs, "arch")
 
 	self, err := os.Executable()
@@ -53,7 +59,7 @@ func testCommand(args []string) int {
 	}
 
 	cmd := exec.Command("go", append([]string{"test", "-exec", execArg}, goArgs...)...)
-	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+*flagArch, "CGO_ENABLED=0")
+	cmd.Env = append(os.Environ(), "GOOS="+*flagOS, "GOARCH="+*flagArch, "CGO_ENABLED=0")
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -64,6 +70,14 @@ func testCommand(args []string) int {
 		return fail(1, fmt.Errorf("run go test: %w", err))
 	}
 	return 0
+}
+
+// defaultGuestOS returns $GOOS when it names a supported guest OS, else linux.
+func defaultGuestOS() string {
+	if goos := os.Getenv("GOOS"); slices.Contains(arch.OSes(), goos) {
+		return goos
+	}
+	return "linux"
 }
 
 // dropFlag removes every occurrence of the named flag, with its value, from
@@ -97,7 +111,7 @@ func testUsage(fs *flag.FlagSet) {
 	_, _ = fmt.Fprint(out, `qemu-test test runs go test with each package's test binary executed in a VM.
 
 It is shorthand for:
-  GOOS=linux GOARCH=<arch> CGO_ENABLED=0 go test -exec "qemu-test <vm flags>" <go test args>
+  GOOS=<os> GOARCH=<arch> CGO_ENABLED=0 go test -exec "qemu-test <vm flags>" <go test args>
 
 Usage:
   qemu-test test [vm flags] [--] [go test args...]

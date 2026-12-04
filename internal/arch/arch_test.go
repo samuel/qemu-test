@@ -8,7 +8,7 @@ import (
 )
 
 func TestLookupArch(t *testing.T) {
-	a, err := Lookup("amd64")
+	a, err := Lookup("linux", "amd64")
 	if err != nil {
 		t.Fatalf("Lookup(amd64) error: %v", err)
 	}
@@ -16,19 +16,61 @@ func TestLookupArch(t *testing.T) {
 		t.Fatalf("Lookup(amd64) = %+v, unexpected GOARCH/QEMUBinary", a)
 	}
 
-	_, err = Lookup("bogus")
-	if err == nil {
-		t.Fatal("Lookup(bogus) = nil error, want error")
+	for _, tt := range []struct{ goos, goarch, want string }{
+		{"linux", "bogus", "amd64"},
+		{"freebsd", "riscv64", "amd64, arm64"},
+		{"plan9", "amd64", "freebsd, linux"},
+	} {
+		_, err := Lookup(tt.goos, tt.goarch)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("Lookup(%s, %s) error = %v, want one listing %q", tt.goos, tt.goarch, err, tt.want)
+		}
 	}
-	if !strings.Contains(err.Error(), "amd64") {
-		t.Fatalf("Lookup(bogus) error %q should list available arches", err)
+}
+
+func TestBootArgsFreeBSD(t *testing.T) {
+	tests := []struct {
+		goarch string
+		want   []string
+	}{
+		{"amd64", []string{
+			"-drive", "if=pflash,format=raw,readonly=on,file=/fw/code.fd",
+			"-drive", "if=virtio,format=raw,file=/tmp/esp.img",
+			"-machine", "q35",
+			"-serial", "stdio",
+			"-display", "none",
+			"-no-reboot",
+			"-device", "virtio-rng-pci",
+			"-qmp", "unix:/tmp/q,server=on,wait=off",
+		}},
+		{"arm64", []string{
+			"-drive", "if=pflash,format=raw,readonly=on,file=/fw/code.fd",
+			"-drive", "if=virtio,format=raw,file=/tmp/esp.img",
+			"-machine", "virt",
+			"-cpu", "max",
+			"-serial", "stdio",
+			"-display", "none",
+			"-no-reboot",
+			"-device", "virtio-rng-pci",
+			"-qmp", "unix:/tmp/q,server=on,wait=off",
+		}},
+	}
+	for _, tt := range tests {
+		a, err := Lookup("freebsd", tt.goarch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := a.BootArgs(BootConfig{FirmwarePath: "/fw/code.fd", DiskPath: "/tmp/esp.img", QMPSock: "/tmp/q"})
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("freebsd/%s BootArgs =\n%q\nwant\n%q", tt.goarch, got, tt.want)
+		}
 	}
 }
 
 func TestBootArgsAmd64ByteIdentity(t *testing.T) {
 	// amd64 emits no -machine/-cpu, plus the tool's standard -no-reboot,
 	// virtio-rng device, and panic=-1.
-	a, err := Lookup("amd64")
+	a, err := Lookup("linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +91,7 @@ func TestBootArgsAmd64ByteIdentity(t *testing.T) {
 }
 
 func TestBootArgsKVM(t *testing.T) {
-	a, err := Lookup("amd64")
+	a, err := Lookup("linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +124,7 @@ func TestBootArgsKVM(t *testing.T) {
 }
 
 func TestBootArgsExtraCmdline(t *testing.T) {
-	a, err := Lookup("amd64")
+	a, err := Lookup("linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +145,7 @@ func TestBootArgsDataDriven(t *testing.T) {
 	// A non-amd64 entry is pure data: machine/cpu/console and extra cmdline tokens
 	// must surface in the right places.
 	a := Arch{
-		Name:       "arm64",
+		GOOS:       "linux",
 		GOARCH:     "arm64",
 		QEMUBinary: "qemu-system-aarch64",
 		Machine:    "virt",
@@ -130,7 +172,7 @@ func TestBootArgsDataDriven(t *testing.T) {
 }
 
 func TestBootArgsDTB(t *testing.T) {
-	a, err := Lookup("amd64")
+	a, err := Lookup("linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +211,7 @@ func TestBootArgsBigEndian(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a, err := Lookup(tt.name)
+			a, err := Lookup("linux", tt.name)
 			if err != nil {
 				t.Fatalf("Lookup(%s): %v", tt.name, err)
 			}

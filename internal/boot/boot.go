@@ -54,7 +54,7 @@ func Resolve(ctx context.Context, o Options) (Env, error) {
 		kp, err := resolveBareKernel(ctx, a.KernelURL, o.Refresh)
 		return Env{KernelPath: kp}, err
 	default:
-		return Env{}, fmt.Errorf("no kernel or bundle for arch %q; supply one with -kernel or -bundle <path-or-URL>", a.Name)
+		return Env{}, fmt.Errorf("no kernel or bundle for %s; supply one with -kernel or -bundle <path-or-URL>", a)
 	}
 }
 
@@ -69,15 +69,15 @@ func resolveBuiltBundle(ctx context.Context, a arch.Arch, refresh bool, workDir 
 	}
 	cfgJSON, err := json.Marshal(a.BundleConfig)
 	if err != nil {
-		return Env{}, fmt.Errorf("encode bundle config for arch %q: %w", a.Name, err)
+		return Env{}, fmt.Errorf("encode bundle config for %s: %w", a, err)
 	}
 	builtPath := filepath.Join(cacheDir, cache.CacheKey(string(cfgJSON))+cache.BuiltBundleExt)
 	if _, err := os.Stat(builtPath); err != nil || refresh {
 		if err := bundler.Bundle(ctx, a.BundleConfig, builtPath, cacheDir, refresh); err != nil {
-			return Env{}, fmt.Errorf("build bundle for arch %q: %w", a.Name, err)
+			return Env{}, fmt.Errorf("build bundle for %s: %w", a, err)
 		}
 	} else {
-		slog.Debug("using cached built bundle", "arch", a.Name, "path", builtPath)
+		slog.Debug("using cached built bundle", "target", a.String(), "path", builtPath)
 	}
 	return resolveBundle(ctx, a, builtPath, refresh, workDir)
 }

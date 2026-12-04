@@ -204,7 +204,7 @@ func TestFetchKernelNoCacheServerDown(t *testing.T) {
 }
 
 func TestResolveBootEnvLocalKernel(t *testing.T) {
-	a, err := arch.Lookup("amd64")
+	a, err := arch.Lookup("linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestResolveBootEnvArchKernelURL(t *testing.T) {
 	t.Setenv("QEMU_TEST_CACHE", t.TempDir())
 
 	// An arch with no bundle falls back to its configured KernelURL.
-	a := arch.Arch{Name: "testarch", KernelURL: srv.URL}
+	a := arch.Arch{GOOS: "linux", GOARCH: "amd64", KernelURL: srv.URL}
 	env, err := Resolve(context.Background(), Options{Arch: a, WorkDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -246,7 +246,7 @@ func TestResolveBootEnvArchKernelURL(t *testing.T) {
 }
 
 func TestResolveBootEnvNoKernel(t *testing.T) {
-	a := arch.Arch{Name: "bare"} // no kernel, no bundle, no URL
+	a := arch.Arch{GOOS: "linux", GOARCH: "amd64"} // no kernel, no bundle, no URL
 	if _, err := Resolve(context.Background(), Options{Arch: a, WorkDir: t.TempDir()}); err == nil {
 		t.Fatal("expected error when an arch has neither a kernel/bundle nor a URL")
 	}
@@ -269,7 +269,7 @@ func TestResolveBootEnvBuiltBundle(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("QEMU_TEST_CACHE", t.TempDir())
 
-	a := arch.Arch{Name: "built", BundleConfig: &bundler.Config{Sources: []bundler.Source{
+	a := arch.Arch{GOOS: "linux", GOARCH: "amd64", BundleConfig: &bundler.Config{Sources: []bundler.Source{
 		{URL: srv.URL + "/vmlinuz", Dst: "vmlinuz"},
 		{URL: srv.URL + "/modules.dep", Dst: "modules/modules.dep"},
 	}}}

@@ -11,16 +11,16 @@ import (
 )
 
 // installExecCommand implements "qemu-test install-exec": it symlinks
-// go_linux_<arch>_exec to this executable for every supported arch. The go
+// go_<os>_<arch>_exec to this executable for every supported target. The go
 // command runs a program of that name found on PATH for binaries cross-compiled
-// to that target, so `GOOS=linux GOARCH=<arch> go test` then runs in a VM with
-// no -exec flag.
+// to that target, so `GOOS=<os> GOARCH=<arch> go test` then runs in a VM with no
+// -exec flag.
 func installExecCommand(args []string) int {
 	fs := flag.NewFlagSet("qemu-test install-exec", flag.ContinueOnError)
 	fs.Usage = func() {
-		_, _ = fmt.Fprint(fs.Output(), `qemu-test install-exec symlinks go_linux_<arch>_exec to qemu-test for every
-supported architecture. With the directory on PATH, the go command runs
-cross-compiled linux binaries (go test, go run) through qemu-test automatically:
+		_, _ = fmt.Fprint(fs.Output(), `qemu-test install-exec symlinks go_<os>_<arch>_exec to qemu-test for every
+supported guest OS and architecture. With the directory on PATH, the go command
+runs cross-compiled binaries (go test, go run) through qemu-test automatically:
 
   GOOS=linux GOARCH=arm64 go test ./...
 
@@ -55,8 +55,13 @@ dir defaults to the directory containing the qemu-test executable.
 		dir = filepath.Dir(self)
 	}
 
-	for _, name := range arch.Names() {
-		link := filepath.Join(dir, "go_linux_"+name+"_exec")
+	var links []string
+	for _, goos := range arch.OSes() {
+		for _, goarch := range arch.Names(goos) {
+			links = append(links, filepath.Join(dir, "go_"+goos+"_"+goarch+"_exec"))
+		}
+	}
+	for _, link := range links {
 		if st, err := os.Lstat(link); err == nil {
 			if st.Mode()&os.ModeSymlink == 0 {
 				return fail(1, fmt.Errorf("%s exists and is not a symlink", link))

@@ -112,6 +112,22 @@ func (v *vmFlags) validate() error {
 	return nil
 }
 
+// validateGuest rejects flags that only apply to a Linux guest.
+func (v *vmFlags) validateGuest(goos string) error {
+	if goos == "linux" {
+		return nil
+	}
+	switch {
+	case len(v.modules) != 0:
+		return fmt.Errorf("-module is not supported for %s guests", goos)
+	case v.cmdline != "":
+		return fmt.Errorf("-append is not supported for %s guests", goos)
+	case v.kernel != "":
+		return fmt.Errorf("-kernel takes a Linux kernel; use -bundle for %s guests", goos)
+	}
+	return nil
+}
+
 // flagSet reports whether the named flag was given on the command line.
 func flagSet(fs *flag.FlagSet, name string) bool {
 	var set bool
@@ -127,8 +143,8 @@ func fail(code int, err error) int {
 }
 
 // runCommand implements the default command, the form `go test -exec` invokes:
-// boot a VM, run the given Linux executable in it, and exit with its exit code.
-// Tool failures (as opposed to the binary's own) exit 1; usage errors exit 2.
+// boot a VM, run the given Linux or FreeBSD executable in it, and exit with its
+// exit code. Tool failures (as opposed to the binary's own) exit 1; usage errors exit 2.
 func runCommand(args []string, embedFiles embed.FS) int {
 	envArgs, err := splitQuoted(os.Getenv(flagsEnv))
 	if err != nil {
@@ -163,12 +179,15 @@ func runCommand(args []string, embedFiles embed.FS) int {
 		return fail(2, err)
 	}
 
-	goarch, err := detectArch(binary)
+	goos, goarch, err := detectTarget(binary)
 	if err != nil {
 		return fail(2, err)
 	}
-	a, err := arch.Lookup(goarch)
+	a, err := arch.Lookup(goos, goarch)
 	if err != nil {
+		return fail(2, err)
+	}
+	if err := vm.validateGuest(goos); err != nil {
 		return fail(2, err)
 	}
 
@@ -207,7 +226,10 @@ func runCommand(args []string, embedFiles embed.FS) int {
 
 	// BootArgs always attaches a virtio-rng device; load its driver so the guest
 	// entropy pool is actually fed. Skipped where it is built in.
-	moduleList := append(vm.modules, "virtio_rng")
+	moduleList := vm.modules
+	if goos == "linux" {
+		moduleList = append(moduleList, "virtio_rng")
+	}
 
 	// go test stops an -exec program with SIGQUIT on timeout; shutting down on it
 	// kills qemu and reports the console tail.

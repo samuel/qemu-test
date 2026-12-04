@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,18 +41,40 @@ func TestElfGOARCH(t *testing.T) {
 			mapped = append(mapped, got)
 		}
 	}
-	// Every registered arch must be reachable from an ELF header.
-	for _, name := range arch.Names() {
-		a, err := arch.Lookup(name)
-		if err != nil {
-			t.Fatal(err)
+	// Every registered target must be reachable from an ELF header.
+	for _, goos := range arch.OSes() {
+		for _, goarch := range arch.Names(goos) {
+			if !slices.Contains(mapped, goarch) {
+				t.Errorf("%s/%s has no ELF machine mapping", goos, goarch)
+			}
 		}
+	}
+}
+
+func TestElfGOOS(t *testing.T) {
+	cases := []struct {
+		abi  elf.OSABI
+		want string
+	}{
+		{elf.ELFOSABI_NONE, "linux"},
+		{elf.ELFOSABI_LINUX, "linux"},
+		{elf.ELFOSABI_FREEBSD, "freebsd"},
+		{elf.ELFOSABI_NETBSD, ""},
+		{elf.ELFOSABI_SOLARIS, ""},
+	}
+	for _, c := range cases {
+		got, ok := elfGOOS(c.abi)
+		if got != c.want || ok != (c.want != "") {
+			t.Errorf("elfGOOS(%s) = %q, %v, want %q", c.abi, got, ok, c.want)
+		}
+	}
+	for _, goos := range arch.OSes() {
 		found := false
-		for _, m := range mapped {
-			found = found || m == a.GOARCH
+		for _, c := range cases {
+			found = found || c.want == goos
 		}
 		if !found {
-			t.Errorf("arch %s (GOARCH %s) has no ELF mapping", name, a.GOARCH)
+			t.Errorf("guest OS %s has no ELF OS ABI mapping", goos)
 		}
 	}
 }
@@ -73,28 +96,36 @@ func buildHello(t *testing.T, env ...string) string {
 	return out
 }
 
-func TestDetectArch(t *testing.T) {
+func TestDetectTarget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds binaries")
 	}
-	for _, goarch := range []string{"amd64", "arm64", "s390x", "ppc64le"} {
-		bin := buildHello(t, "GOOS=linux", "GOARCH="+goarch, "CGO_ENABLED=0")
-		got, err := detectArch(bin)
-		if err != nil || got != goarch {
-			t.Errorf("detectArch(linux/%s) = %q, %v", goarch, got, err)
+	for _, target := range []string{"linux/amd64", "linux/arm64", "linux/s390x", "linux/ppc64le", "freebsd/amd64", "freebsd/arm64"} {
+		goos, goarch, _ := strings.Cut(target, "/")
+		bin := buildHello(t, "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
+		gotOS, gotArch, err := detectTarget(bin)
+		if err != nil || gotOS != goos || gotArch != goarch {
+			t.Errorf("detectTarget(%s) = %q, %q, %v", target, gotOS, gotArch, err)
 		}
 	}
 
+	t.Run("unsupported OS", func(t *testing.T) {
+		bin := buildHello(t, "GOOS=netbsd", "GOARCH=amd64", "CGO_ENABLED=0")
+		if _, _, err := detectTarget(bin); err == nil || !strings.Contains(err.Error(), "OS ABI") {
+			t.Errorf("detectTarget(netbsd) error = %v, want an unsupported OS ABI error", err)
+		}
+	})
+
 	t.Run("not ELF", func(t *testing.T) {
 		bin := buildHello(t, "GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=0")
-		if _, err := detectArch(bin); err == nil || !strings.Contains(err.Error(), "GOOS=linux") {
-			t.Errorf("detectArch(Mach-O) error = %v, want a GOOS=linux hint", err)
+		if _, _, err := detectTarget(bin); err == nil || !strings.Contains(err.Error(), "GOOS=linux") {
+			t.Errorf("detectTarget(Mach-O) error = %v, want a GOOS=linux hint", err)
 		}
 	})
 
 	t.Run("missing", func(t *testing.T) {
-		if _, err := detectArch(filepath.Join(t.TempDir(), "nope")); err == nil {
-			t.Error("detectArch(missing file) = nil error")
+		if _, _, err := detectTarget(filepath.Join(t.TempDir(), "nope")); err == nil {
+			t.Error("detectTarget(missing file) = nil error")
 		}
 	})
 }

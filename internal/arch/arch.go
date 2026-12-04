@@ -1,26 +1,28 @@
-// Package arch holds the per-architecture registry that drives a guest boot.
+// Package arch holds the per-target (guest OS and architecture) registry that
+// drives a guest boot.
 package arch
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
 	"samuelks.com/qemu-test/internal/bundler"
 )
 
-// Arch is the per-architecture configuration needed to boot a guest.
-// -kernel/-bundle override the defaults for any arch.
+// Arch is the per-target configuration needed to boot a guest.
+// -kernel/-bundle override the defaults for any target.
 type Arch struct {
-	Name       string   // user-facing -arch value
+	GOOS       string   // guest OS: "linux" or "freebsd"
 	GOARCH     string   // GOARCH for cross-compiling init + the test binary
 	QEMUBinary string   // qemu system emulator, e.g. "qemu-system-x86_64"
 	Machine    string   // -machine value; "" omits it
 	CPU        string   // -cpu value under TCG; "" omits it
-	Console    string   // kernel console= device, e.g. "ttyS0"
+	Console    string   // Linux: kernel console= device, e.g. "ttyS0"; FreeBSD: loader console
 	RNGDevice  string   // virtio-rng qemu device; "" defaults to "virtio-rng-pci"
 	KernelURL  string   // default bare-kernel URL, downloaded and cached
-	Firmware   string   // firmware blob filename to locate and pass via -bios
+	Firmware   string   // firmware blob filename to locate; Linux passes it via -bios, FreeBSD as pflash
 	Cmdline    []string // extra kernel -append tokens, merged after console=
 	ExtraArgs  []string // extra qemu argv, appended verbatim
 
@@ -57,11 +59,11 @@ var amd64BundleConfig = &bundler.Config{
 	},
 }
 
-// arches is the registry of known architectures keyed by GOARCH-style name (the
-// -arch flag value). s390x and ppc64 are the big-endian entries.
-var arches = map[string]Arch{
+// linuxArches is the registry of Linux guests keyed by GOARCH. s390x and ppc64
+// are the big-endian entries.
+var linuxArches = map[string]Arch{
 	"amd64": {
-		Name:         "amd64",
+		GOOS:         "linux",
 		GOARCH:       "amd64",
 		QEMUBinary:   "qemu-system-x86_64",
 		Console:      "ttyS0",
@@ -70,14 +72,14 @@ var arches = map[string]Arch{
 	// Trixie ships no i386 kernel, so 386 reuses the amd64 bundle and 64-bit
 	// kernel: the 32-bit init/tests run under the kernel's IA32 emulation.
 	"386": {
-		Name:         "386",
+		GOOS:         "linux",
 		GOARCH:       "386",
 		QEMUBinary:   "qemu-system-x86_64",
 		Console:      "ttyS0",
 		BundleConfig: amd64BundleConfig,
 	},
 	"arm64": {
-		Name:       "arm64",
+		GOOS:       "linux",
 		GOARCH:     "arm64",
 		QEMUBinary: "qemu-system-aarch64",
 		Machine:    "virt",
@@ -105,7 +107,7 @@ var arches = map[string]Arch{
 		},
 	},
 	"arm": {
-		Name:       "arm",
+		GOOS:       "linux",
 		GOARCH:     "arm",
 		QEMUBinary: "qemu-system-arm",
 		Machine:    "virt,highmem=off", // restrict PCI to the 32-bit address space
@@ -128,7 +130,7 @@ var arches = map[string]Arch{
 		},
 	},
 	"riscv64": {
-		Name:       "riscv64",
+		GOOS:       "linux",
 		GOARCH:     "riscv64",
 		QEMUBinary: "qemu-system-riscv64",
 		Machine:    "virt",
@@ -154,7 +156,7 @@ var arches = map[string]Arch{
 	// from unstable: the kernel from linux-binary plus the matching module tree
 	// from linux-modules (one shared via/abiDep keeps them version-matched).
 	"loong64": {
-		Name:       "loong64",
+		GOOS:       "linux",
 		GOARCH:     "loong64",
 		QEMUBinary: "qemu-system-loongarch64",
 		Machine:    "virt",
@@ -198,7 +200,7 @@ var arches = map[string]Arch{
 	// shares (virtio-9p-pci) both work. Do not add an explicit zpci device; it
 	// collides with the auto-created one.
 	"s390x": {
-		Name:       "s390x",
+		GOOS:       "linux",
 		GOARCH:     "s390x",
 		QEMUBinary: "qemu-system-s390x",
 		Machine:    "s390-ccw-virtio",
@@ -230,7 +232,7 @@ var arches = map[string]Arch{
 	// debian-ports .debs: the kernel from linux-binary plus the matching module
 	// tree from linux-modules (one shared via/abiDep keeps them version-matched).
 	"ppc64": {
-		Name:       "ppc64",
+		GOOS:       "linux",
 		GOARCH:     "ppc64",
 		QEMUBinary: "qemu-system-ppc64",
 		Machine:    "pseries",
@@ -271,7 +273,7 @@ var arches = map[string]Arch{
 	// decided by the kernel). Unlike big-endian ppc64 it is a Debian release arch,
 	// so one trixie linux-image .deb supplies both kernel and modules.
 	"ppc64le": {
-		Name:       "ppc64le",
+		GOOS:       "linux",
 		GOARCH:     "ppc64le",
 		QEMUBinary: "qemu-system-ppc64", // same binary as ppc64; the kernel selects endianness
 		Machine:    "pseries",
@@ -300,50 +302,100 @@ var arches = map[string]Arch{
 	},
 }
 
-// Lookup returns the configuration for the named architecture, or an error
-// listing the available names.
-func Lookup(name string) (Arch, error) {
-	a, ok := arches[name]
+// freebsdArches is the registry of FreeBSD guests keyed by GOARCH. edk2 runs the
+// FreeBSD loader, which boots the kernel; Console is the loader's console.
+var freebsdArches = map[string]Arch{
+	"amd64": {
+		GOOS:       "freebsd",
+		GOARCH:     "amd64",
+		QEMUBinary: "qemu-system-x86_64",
+		Machine:    "q35",
+		Console:    "comconsole",
+		Firmware:   "edk2-x86_64-code.fd",
+	},
+	"arm64": {
+		GOOS:       "freebsd",
+		GOARCH:     "arm64",
+		QEMUBinary: "qemu-system-aarch64",
+		Machine:    "virt",
+		CPU:        "max",
+		Console:    "efi",
+		Firmware:   "edk2-aarch64-code.fd",
+	},
+}
+
+// registry maps a guest OS to its architectures.
+var registry = map[string]map[string]Arch{
+	"linux":   linuxArches,
+	"freebsd": freebsdArches,
+}
+
+// Lookup returns the configuration for the guest goos/goarch, or an error
+// listing the supported values.
+func Lookup(goos, goarch string) (Arch, error) {
+	arches, ok := registry[goos]
 	if !ok {
-		return Arch{}, fmt.Errorf("unknown architecture %q (available: %s)",
-			name, strings.Join(Names(), ", "))
+		return Arch{}, fmt.Errorf("unsupported guest OS %q (supported: %s)",
+			goos, strings.Join(OSes(), ", "))
+	}
+	a, ok := arches[goarch]
+	if !ok {
+		return Arch{}, fmt.Errorf("unsupported architecture %q for %s (supported: %s)",
+			goarch, goos, strings.Join(Names(goos), ", "))
 	}
 	return a, nil
 }
 
-// Names returns the supported architecture names, sorted.
-func Names() []string {
-	names := make([]string, 0, len(arches))
-	for n := range arches {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	return names
+// OSes returns the supported guest OS names, sorted.
+func OSes() []string {
+	return slices.Sorted(maps.Keys(registry))
+}
+
+// Names returns the supported architecture names for the guest OS, sorted.
+func Names(goos string) []string {
+	return slices.Sorted(maps.Keys(registry[goos]))
+}
+
+// String returns the target as goos/goarch.
+func (a Arch) String() string {
+	return a.GOOS + "/" + a.GOARCH
 }
 
 // BootConfig carries the per-run inputs BootArgs needs beyond the static arch
 // data: resolved paths plus the accel and kernel-cmdline choices.
 type BootConfig struct {
-	KernelPath   string
+	KernelPath   string // Linux kernel
 	DTBPath      string // device tree to pass via -dtb; "" omits it
-	FirmwarePath string // firmware blob to pass via -bios; "" omits it
-	InitrdPath   string
+	FirmwarePath string // firmware blob (-bios on Linux, pflash on FreeBSD); "" omits it
+	InitrdPath   string // Linux initramfs
+	DiskPath     string // FreeBSD boot disk (EFI system partition image)
 	QMPSock      string
 	KVM          bool     // append -enable-kvm and use -cpu host
 	UserSetCPU   bool     // user passed -cpu via -qemu.arg; suppress the tool's -cpu
 	ExtraCmdline []string // extra kernel -append tokens, merged after console=
 }
 
-// BootArgs returns the architecture-derived qemu arguments for a run, excluding
-// the binary itself. They are appended after the user's qemu args so the tool's
+// BootArgs returns the target-derived qemu arguments for a run, excluding the
+// binary itself. They are appended after the user's qemu args so the tool's
 // -append wins, matching qemu's last-wins rule for the kernel command line.
+//
+// A Linux guest boots its kernel and initramfs directly. A FreeBSD guest boots
+// edk2 from pflash, which runs the loader from the boot disk.
 func (a Arch) BootArgs(c BootConfig) []string {
-	args := []string{"-kernel", c.KernelPath}
-	if c.DTBPath != "" {
-		args = append(args, "-dtb", c.DTBPath)
-	}
-	if c.FirmwarePath != "" {
-		args = append(args, "-bios", c.FirmwarePath)
+	var args []string
+	if a.GOOS == "freebsd" {
+		if c.FirmwarePath != "" {
+			args = append(args, "-drive", "if=pflash,format=raw,readonly=on,file="+c.FirmwarePath)
+		}
+		args = append(args, "-drive", "if=virtio,format=raw,file="+c.DiskPath)
+	} else {
+		args = append(args, "-kernel", c.KernelPath)
+		if c.DTBPath != "" {
+			args = append(args, "-dtb", c.DTBPath)
+		}
+		if c.FirmwarePath != "" {
+			args = append(args, "-bios", c.FirmwarePath)
+		}
 	}
 	if a.Machine != "" {
 		args = append(args, "-machine", a.Machine)
@@ -366,8 +418,8 @@ func (a Arch) BootArgs(c BootConfig) []string {
 	args = append(args,
 		"-serial", "stdio",
 		"-display", "none",
-		// Exit rather than reset on a guest-initiated reboot, so panic=-1 below
-		// turns a kernel panic into an immediate qemu exit with the console tail.
+		// Exit rather than reset on a guest-initiated reboot, so a kernel panic
+		// (panic=-1 on Linux) exits qemu at once with the console tail.
 		"-no-reboot",
 		// Seed the guest CRNG: crypto/rand's blocking getrandom would otherwise
 		// stall early in boot.
@@ -376,6 +428,9 @@ func (a Arch) BootArgs(c BootConfig) []string {
 		args = append(args, "-qmp", "unix:"+c.QMPSock+",server=on,wait=off")
 	}
 	args = append(args, a.ExtraArgs...)
+	if a.GOOS == "freebsd" {
+		return args
+	}
 	// panic=-1 goes before the user's -append tokens so -append can override it.
 	cmdline := append([]string{"console=" + a.Console, "panic=-1"}, a.Cmdline...)
 	cmdline = append(cmdline, c.ExtraCmdline...)
