@@ -19,11 +19,26 @@ func TestLookupArch(t *testing.T) {
 	for _, tt := range []struct{ goos, goarch, want string }{
 		{"linux", "bogus", "amd64"},
 		{"freebsd", "riscv64", "amd64, arm64"},
+		{"freebsd", "386", "amd64, arm64"},
 		{"plan9", "amd64", "freebsd, linux"},
 	} {
 		_, err := Lookup(tt.goos, tt.goarch)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("Lookup(%s, %s) error = %v, want one listing %q", tt.goos, tt.goarch, err, tt.want)
+		}
+	}
+}
+
+// Every FreeBSD target needs a firmware image, an EFI boot file name, and a
+// default bundle to boot with no flags.
+func TestFreeBSDDefaults(t *testing.T) {
+	for _, goarch := range Names("freebsd") {
+		a, err := Lookup("freebsd", goarch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Firmware == "" || a.EFIBoot == "" || a.BundleConfig == nil || a.Console == "" {
+			t.Errorf("freebsd/%s is missing a default: %+v", goarch, a)
 		}
 	}
 }

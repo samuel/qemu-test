@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,5 +133,30 @@ func TestLoadConfigFreeBSDValidation(t *testing.T) {
 	valid := `{"sources": [{"freebsd": {"mirror":"https://pkg.freebsd.org","arch":"amd64","package":"FreeBSD-bootloader"}, "archive": true, "files": {"boot/loader_simp.efi":"loader.efi"}}]}`
 	if _, err := LoadConfig(writeConfig(t, valid)); err != nil {
 		t.Fatalf("LoadConfig rejected a valid freebsd config: %v", err)
+	}
+}
+
+// TestLatestBaseReleaseCaptured selects the package set from index pages
+// captured from pkg.freebsd.org: FreeBSD:16 has only base_latest/base_weekly,
+// so the newest release set is 15's base_release_1.
+func TestLatestBaseReleaseCaptured(t *testing.T) {
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("testdata", "pkgbase", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	srv := pkgServer(t, map[string][]byte{
+		"/":                  read("root.html"),
+		"/FreeBSD:15:amd64/": read("FreeBSD-15-amd64.html"),
+		"/FreeBSD:16:amd64/": read("FreeBSD-16-amd64.html"),
+	})
+	got, err := latestBaseRelease(context.Background(), nil, srv.URL, "amd64", t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := srv.URL + "/FreeBSD:15:amd64/base_release_1"; got != want {
+		t.Fatalf("latestBaseRelease = %q, want %q", got, want)
 	}
 }

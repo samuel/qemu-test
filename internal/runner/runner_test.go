@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -135,6 +137,31 @@ func TestUserSetFirmware(t *testing.T) {
 	for _, c := range cases {
 		if got := userSetFirmware(c.args); got != c.want {
 			t.Errorf("userSetFirmware(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
+}
+
+func TestWarnGuestMemory(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	cases := []struct {
+		bytes int64
+		mem   string
+		warn  bool
+	}{
+		{256 << 20, "1024", true}, // exactly 25%
+		{255 << 20, "1024", false},
+		{600 << 20, "2G", true},
+		{600 << 20, "bogus", false},
+	}
+	for _, c := range cases {
+		buf.Reset()
+		warnGuestMemory("the root image", c.bytes, c.mem)
+		if got := strings.Contains(buf.String(), "the root image is large"); got != c.warn {
+			t.Errorf("warnGuestMemory(%d, %q) warned = %v, want %v (%s)", c.bytes, c.mem, got, c.warn, buf.String())
 		}
 	}
 }

@@ -149,7 +149,17 @@ boot
 	if got != want {
 		t.Errorf("LoaderRC =\n%s\nwant\n%s", got, want)
 	}
-	if got := LoaderRC("efi", "/k", nil, "/r"); strings.Contains(got, "boot_serial") {
-		t.Errorf("efi console should not set boot_serial:\n%s", got)
+	got = LoaderRC("efi", "/boot/kernel/kernel", nil, "/boot/root.iso")
+	want = `set console=efi
+set kern.panic_reboot_wait_time=0
+set debug.debugger_on_panic=0
+set init_path=/init
+set vfs.root.mountfrom=cd9660:/dev/md0
+load /boot/kernel/kernel
+load -t md_image /boot/root.iso
+boot
+`
+	if got != want {
+		t.Errorf("LoaderRC(efi) =\n%s\nwant\n%s", got, want)
 	}
 }

@@ -27,7 +27,7 @@ var freebsdModules = []string{"virtio_random.ko"}
 // the rest, since the root is read-only). The disk is an EFI system partition
 // image carrying the loader as the removable-media boot file, its loader.rc,
 // the kernel, the modules, and the root ISO.
-func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, binary string, config map[string]string, guestDirs []string) (string, error) {
+func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, binary, mem string, config map[string]string, guestDirs []string) (string, error) {
 	if err := checkLoaderArch(env.LoaderPath, a.GOARCH); err != nil {
 		return "", err
 	}
@@ -42,6 +42,9 @@ func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, bin
 	slog.Debug("Building root ISO")
 	if err := builder.BuildRootISO(rootISO, files, rootDirs(guestDirs), dir); err != nil {
 		return "", fmt.Errorf("build root image: %w", err)
+	}
+	if st, err := os.Stat(rootISO); err == nil {
+		warnGuestMemory("the root image (the loader preloads it into guest memory)", st.Size(), mem)
 	}
 
 	const kernel = "/boot/kernel/kernel"

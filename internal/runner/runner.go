@@ -238,7 +238,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 		if o.WorkDir != "" {
 			guestDirs = append(guestDirs, o.WorkDir)
 		}
-		if bc.DiskPath, err = writeFreeBSDDisk(tempPath, a, env, initBin, o.Binary, config, guestDirs); err != nil {
+		if bc.DiskPath, err = writeFreeBSDDisk(tempPath, a, env, initBin, o.Binary, o.Mem, config, guestDirs); err != nil {
 			return 0, err
 		}
 	default:
@@ -471,21 +471,21 @@ func addModules(names []string, mem, modulesDir string, extraFiles map[string]io
 		slog.Debug("packing module", "name", m.Name, "file", m.Base, "bytes", len(data))
 	}
 	if total > 0 {
-		warnModuleMemory(total, mem)
+		warnGuestMemory("packed kernel modules (the initramfs is unpacked into guest memory)", total, mem)
 	}
 	return guestNames, nil
 }
 
-// warnModuleMemory warns when the packed modules are >=25% of guest RAM, since
-// the initramfs is unpacked into guest memory.
-func warnModuleMemory(totalBytes int64, mem string) {
+// warnGuestMemory warns when what, totalBytes held in guest RAM, is >=25% of
+// the guest's -mem.
+func warnGuestMemory(what string, totalBytes int64, mem string) {
 	memBytes, ok := parseMemBytes(mem)
 	if !ok || memBytes <= 0 {
 		return
 	}
 	if totalBytes*4 >= memBytes {
-		slog.Warn("packed kernel modules are large relative to guest RAM; the initramfs is unpacked into guest memory. Consider raising -mem",
-			"moduleBytes", totalBytes, "memBytes", memBytes)
+		slog.Warn(what+" is large relative to guest RAM. Consider raising -mem",
+			"bytes", totalBytes, "memBytes", memBytes)
 	}
 }
 
