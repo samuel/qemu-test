@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !freebsd
 
 package main
 
@@ -10,6 +10,6 @@ func mountfs() error {
 }
 
 func mountShares() error {
-	slog.Error("mountShares not implemented")
+	warn("mountShares not implemented")
 	return nil
 }

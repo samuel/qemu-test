@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -52,6 +53,28 @@ func loadModule(path string) error {
 			return nil // already loaded (dependency loaded earlier, or built in)
 		}
 		return fmt.Errorf("load module %q: %w", path, err)
+	}
+	return nil
+}
+
+// settleDevices rescans the PCI bus in case the modules changed anything, then
+// waits for devices to settle. Ideally this would wait on events instead.
+func settleDevices() {
+	if err := writeSys("/sys/bus/pci/rescan", []byte("1\n")); err != nil {
+		fmt.Println(err.Error())
+	}
+	time.Sleep(time.Second)
+}
+
+func writeSys(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("failed to open %s for write: %w", path, err)
+	}
+	_, err = f.Write(data)
+	_ = f.Close()
+	if err != nil {
+		return fmt.Errorf("failed to write to %s: %w", path, err)
 	}
 	return nil
 }

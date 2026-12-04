@@ -90,11 +90,6 @@ func mountfs() error {
 	return nil
 }
 
-// warn reports a non-fatal setup problem to the host, which logs it as a warning.
-func warn(format string, args ...any) {
-	marker("[TESTS:WARN] "+format+"\n", args...)
-}
-
 // mountShares mounts the virtio-9p shares listed in test-shares.txt, one
 // "tag<TAB>guest path<TAB>ro|rw" per line. It must run after loadModules, which
 // registers the 9p driver and its transport. A share that cannot mount (e.g. a

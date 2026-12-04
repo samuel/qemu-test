@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"time"
 )
 
 // consoleMu serializes writes to the console so each record lands as one
@@ -48,6 +47,8 @@ func (w *recordWriter) Write(p []byte) (int, error) {
 }
 
 func main() {
+	attachConsole()
+
 	// PID 1 must always power off the VM, or the run hangs until the host timeout.
 	// Nothing below may call os.Exit, which would skip this defer.
 	defer func() {
@@ -70,6 +71,11 @@ func marker(format string, args ...any) {
 	consoleMu.Lock()
 	defer consoleMu.Unlock()
 	fmt.Printf(format, args...)
+}
+
+// warn reports a non-fatal setup problem to the host, which logs it as a warning.
+func warn(format string, args ...any) {
+	marker("[TESTS:WARN] "+format+"\n", args...)
 }
 
 // readLines returns the lines of an optional initramfs list file.
@@ -125,13 +131,7 @@ func runBinary() (int, error) {
 
 	fmt.Printf("Running /tests with args: %q\n", args)
 
-	// Rescan the PCI bus in case the modules changed anything.
-	if err := writeSys("/sys/bus/pci/rescan", []byte("1\n")); err != nil {
-		fmt.Println(err.Error())
-	}
-
-	// Wait for devices to settle. Ideally this would wait on events instead.
-	time.Sleep(time.Second)
+	settleDevices()
 
 	cmd := exec.Command("/tests", args...)
 	cmd.Stdout = &recordWriter{w: os.Stdout, key: "STDOUT"}
@@ -201,17 +201,4 @@ func varKey(kv string) string {
 		return before
 	}
 	return kv
-}
-
-func writeSys(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY, 0)
-	if err != nil {
-		return fmt.Errorf("failed to open %s for write: %w", path, err)
-	}
-	_, err = f.Write(data)
-	_ = f.Close()
-	if err != nil {
-		return fmt.Errorf("failed to write to %s: %w", path, err)
-	}
-	return nil
 }
