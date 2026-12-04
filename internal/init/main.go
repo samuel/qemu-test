@@ -140,7 +140,7 @@ func runBinary() (int, error) {
 	if len(cwd) != 0 {
 		// Normally a mounted share; created here so the binary still starts when
 		// the share is unavailable.
-		if err := os.MkdirAll(cwd[0], 0o755); err != nil {
+		if err := makeDir(cwd[0]); err != nil {
 			return 0, fmt.Errorf("create working dir: %w", err)
 		}
 		cmd.Dir = cwd[0]

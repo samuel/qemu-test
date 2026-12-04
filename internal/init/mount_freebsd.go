@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"unsafe"
 
@@ -16,7 +17,30 @@ func mountfs() error {
 	if err := nmount("tmpfs", "/tmp", "tmpfs"); err != nil && !errors.Is(err, unix.EBUSY) {
 		return fmt.Errorf("tmpfs on /tmp: %w", err)
 	}
+	writableTops["/tmp"] = true
 	return nil
+}
+
+// writableTops records the top-level directories with a tmpfs mounted on them.
+var writableTops = map[string]bool{}
+
+// makeDir creates the directory p and any missing parents. The root image is
+// read-only, so the first time a path under one of its top-level directories
+// is needed, a tmpfs is mounted on that directory, which the image carries
+// empty.
+func makeDir(p string) error {
+	if st, err := os.Stat(p); err == nil && st.IsDir() {
+		return nil
+	}
+	top, _, _ := strings.Cut(strings.TrimPrefix(filepath.Clean(p), "/"), "/")
+	top = "/" + top
+	if top != "/" && !writableTops[top] {
+		if err := nmount("tmpfs", top, "tmpfs"); err != nil {
+			return fmt.Errorf("tmpfs on %s: %w", top, err)
+		}
+		writableTops[top] = true
+	}
+	return os.MkdirAll(p, 0o755)
 }
 
 // nmount mounts from on path as fstype with nmount(2), which x/sys does not wrap.
@@ -53,7 +77,7 @@ func mountShares() error {
 			return fmt.Errorf("malformed test-shares.txt line %q", line)
 		}
 		path := f[1]
-		if err := os.MkdirAll(path, 0o755); err != nil {
+		if err := makeDir(path); err != nil {
 			warn("share %s: mkdir: %v", path, err)
 			continue
 		}

@@ -24,6 +24,7 @@ type Env struct {
 	KernelPath  string
 	ModulesPath string // modules tree, or "" if none
 	DTBPath     string // device tree to pass via -dtb, or "" if none
+	LoaderPath  string // FreeBSD EFI loader
 }
 
 // Options carries the inputs Resolve needs.
@@ -140,6 +141,9 @@ func resolveBundle(ctx context.Context, a arch.Arch, src string, refresh bool, w
 // bundleEnv resolves the kernel/modules/dtb paths inside an extracted bundle,
 // defaulting to the layout convention and honoring any arch overrides.
 func bundleEnv(a arch.Arch, dir string) (Env, error) {
+	if a.GOOS == "freebsd" {
+		return freebsdBundleEnv(dir)
+	}
 	kernelRel := a.BundleKernelPath
 	if kernelRel == "" {
 		kernelRel = "vmlinuz"
@@ -160,6 +164,24 @@ func bundleEnv(a arch.Arch, dir string) (Env, error) {
 		}
 	}
 	return Env{KernelPath: kernelPath, ModulesPath: modulesDir, DTBPath: dtbPath}, nil
+}
+
+// freebsdBundleEnv resolves a FreeBSD bundle: the EFI loader "loader.efi", the
+// kernel "kernel", and an optional "modules/" directory of .ko files.
+func freebsdBundleEnv(dir string) (Env, error) {
+	env := Env{
+		LoaderPath: filepath.Join(dir, "loader.efi"),
+		KernelPath: filepath.Join(dir, "kernel"),
+	}
+	for _, p := range []string{env.LoaderPath, env.KernelPath} {
+		if _, err := os.Stat(p); err != nil {
+			return Env{}, fmt.Errorf("FreeBSD bundle: %w", err)
+		}
+	}
+	if md := filepath.Join(dir, "modules"); isModuleTree(md) {
+		env.ModulesPath = md
+	}
+	return env, nil
 }
 
 // bundleModulesDir locates the modules tree inside a bundle: the arch override

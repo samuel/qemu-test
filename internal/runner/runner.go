@@ -1,6 +1,7 @@
-// Package runner builds the guest initramfs (init + the binary to run + the
-// requested kernel modules), launches the architecture's qemu binary, and parses
-// the serial console for the binary's output and exit status.
+// Package runner builds the guest boot image (init + the binary to run + its
+// configuration: a Linux initramfs, or a FreeBSD boot disk), launches the
+// target's qemu binary, and parses the serial console for the binary's output
+// and exit status.
 package runner
 
 import (
@@ -123,7 +124,7 @@ func findFirmware(qemuBinary, name string) (string, error) {
 	return "", fmt.Errorf("firmware %q not found in %v; install it or pass it with -qemu.arg \"-bios /path/to/%s\"", name, dirs, name)
 }
 
-// Run packs the binary into a guest initramfs, boots qemu, and returns the
+// Run packs the binary into a guest boot image, boots qemu, and returns the
 // binary's exit code. An error means the binary produced none: a host-side
 // failure, a guest setup failure, or a noVerdictError for a boot/qemu failure,
 // timeout, or interrupt.
@@ -138,9 +139,6 @@ func Run(ctx context.Context, o Options) (int, error) {
 	// Fail fast (before the expensive build) if the arch's emulator is missing.
 	if _, err := exec.LookPath(a.QEMUBinary); err != nil {
 		return 0, fmt.Errorf("qemu binary %q not found for %s (install it via your package manager): %w", a.QEMUBinary, a, err)
-	}
-	if a.GOOS != "linux" {
-		return 0, fmt.Errorf("booting %s guests is not supported yet", a.GOOS)
 	}
 
 	// Locate the arch's firmware blob (also fail fast), unless the user supplied
@@ -188,54 +186,48 @@ func Run(ctx context.Context, o Options) (int, error) {
 	}
 
 	shares := normalizeShares(o.Shares)
-	moduleNames := o.Modules
-	if len(shares) != 0 {
-		// The default bundles build 9p as modules, so a share cannot mount until
-		// the filesystem and its virtio transport are loaded. The resolver pulls in
-		// their dependencies and skips them where 9p is built in.
-		moduleNames = append(slices.Clone(moduleNames), "9p", "9pnet_virtio")
+	config := map[string]string{
+		"test-args.txt": strings.Join(o.Args, "\n"),
+		// KEY=VALUE lines the guest adds to the binary's environment.
+		"test-env.txt":    strings.Join(o.Env, "\n"),
+		"test-cwd.txt":    o.WorkDir,
+		"test-shares.txt": shareList(shares),
 	}
-
-	extraFiles := make(map[string]io.Reader)
-	extraFiles["test-args.txt"] = strings.NewReader(strings.Join(o.Args, "\n"))
-	// KEY=VALUE lines the guest adds to the binary's environment.
-	extraFiles["test-env.txt"] = strings.NewReader(strings.Join(o.Env, "\n"))
-	extraFiles["test-cwd.txt"] = strings.NewReader(o.WorkDir)
-	extraFiles["test-shares.txt"] = strings.NewReader(shareList(shares))
-	// In-guest .ko paths in dependency order, loaded before the binary runs.
-	modPaths, err := addModules(moduleNames, o.Mem, env.ModulesPath, extraFiles)
-	if err != nil {
-		return 0, err
-	}
-	extraFiles["test-modules.txt"] = strings.NewReader(strings.Join(modPaths, "\n"))
 
 	initBin, err := buildInit(ctx, builder.Target{GOOS: a.GOOS, GOARCH: a.GOARCH}, o.EmbedFiles, tempPath)
 	if err != nil {
 		return 0, err
 	}
 
-	ifs, err := os.Create(filepath.Join(tempPath, "initramfs.gz"))
-	if err != nil {
-		return 0, err
-	}
-	//nolint:errcheck // writeInitramfs' checked gzip close flushes the data. This close only releases the fd on error paths.
-	defer ifs.Close()
-	slog.Debug("Building initramfs")
-	if err := writeInitramfs(ifs, initBin, bin, extraFiles); err != nil {
-		return 0, err
-	}
-
 	qmpSock := filepath.Join(tempPath, "qmp.sock")
-	qemuArgs := slices.Concat(o.QEMUArgs, shareQEMUArgs(shares), a.BootArgs(arch.BootConfig{
-		KernelPath:   env.KernelPath,
-		DTBPath:      env.DTBPath,
+	bc := arch.BootConfig{
 		FirmwarePath: firmwarePath,
-		InitrdPath:   ifs.Name(),
 		QMPSock:      qmpSock,
 		KVM:          o.KVM,
 		UserSetCPU:   slices.Contains(o.QEMUArgs, "-cpu"),
 		ExtraCmdline: o.ExtraCmdline,
-	}))
+	}
+	var shareArgs []string
+	switch a.GOOS {
+	case "freebsd":
+		guestDirs := make([]string, 0, len(shares)+1)
+		for _, sh := range shares {
+			guestDirs = append(guestDirs, sh.GuestPath)
+		}
+		if o.WorkDir != "" {
+			guestDirs = append(guestDirs, o.WorkDir)
+		}
+		if bc.DiskPath, err = writeFreeBSDDisk(tempPath, a, env, initBin, o.Binary, config, guestDirs); err != nil {
+			return 0, err
+		}
+	default:
+		if bc.InitrdPath, err = writeLinuxInitramfs(tempPath, o, env, shares, initBin, bin, config); err != nil {
+			return 0, err
+		}
+		bc.KernelPath, bc.DTBPath = env.KernelPath, env.DTBPath
+		shareArgs = shareQEMUArgs(shares)
+	}
+	qemuArgs := slices.Concat(o.QEMUArgs, shareArgs, a.BootArgs(bc))
 	slog.Debug("Running qemu", "binary", a.QEMUBinary, "args", qemuArgs)
 	if o.Keep {
 		slog.Info("qemu command (-keep)", "cmdline", quoteCommand(a.QEMUBinary, qemuArgs))
@@ -581,6 +573,41 @@ func initKey(target builder.Target, efs embed.FS) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// writeLinuxInitramfs builds the Linux initramfs in dir and returns its path: init,
+// the binary as /tests, the config files, and the requested kernel modules with
+// test-modules.txt listing them in load order.
+func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, initBin []byte, bin io.Reader, config map[string]string) (string, error) {
+	moduleNames := o.Modules
+	if len(shares) != 0 {
+		// The default bundles build 9p as modules, so a share cannot mount until
+		// the filesystem and its virtio transport are loaded. The resolver pulls in
+		// their dependencies and skips them where 9p is built in.
+		moduleNames = append(slices.Clone(moduleNames), "9p", "9pnet_virtio")
+	}
+	extraFiles := make(map[string]io.Reader, len(config)+1)
+	for name, data := range config {
+		extraFiles[name] = strings.NewReader(data)
+	}
+	// In-guest .ko paths in dependency order, loaded before the binary runs.
+	modPaths, err := addModules(moduleNames, o.Mem, env.ModulesPath, extraFiles)
+	if err != nil {
+		return "", err
+	}
+	extraFiles["test-modules.txt"] = strings.NewReader(strings.Join(modPaths, "\n"))
+
+	ifs, err := os.Create(filepath.Join(dir, "initramfs.gz"))
+	if err != nil {
+		return "", err
+	}
+	//nolint:errcheck // writeInitramfs' checked gzip close flushes the data. This close only releases the fd on error paths.
+	defer ifs.Close()
+	slog.Debug("Building initramfs")
+	if err := writeInitramfs(ifs, initBin, bin, extraFiles); err != nil {
+		return "", err
+	}
+	return ifs.Name(), nil
 }
 
 // writeInitramfs writes the gzipped initramfs: init, the binary as /tests, and

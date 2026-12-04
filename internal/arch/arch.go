@@ -25,6 +25,7 @@ type Arch struct {
 	Firmware   string   // firmware blob filename to locate; Linux passes it via -bios, FreeBSD as pflash
 	Cmdline    []string // extra kernel -append tokens, merged after console=
 	ExtraArgs  []string // extra qemu argv, appended verbatim
+	EFIBoot    string   // FreeBSD: removable-media boot file name, e.g. "BOOTX64.EFI"
 
 	// Boot bundle: an archive or directory carrying the kernel together with its
 	// matching modules (and optional device tree). The in-bundle paths default to
@@ -312,6 +313,7 @@ var freebsdArches = map[string]Arch{
 		Machine:    "q35",
 		Console:    "comconsole",
 		Firmware:   "edk2-x86_64-code.fd",
+		EFIBoot:    "BOOTX64.EFI",
 	},
 	"arm64": {
 		GOOS:       "freebsd",
@@ -321,6 +323,7 @@ var freebsdArches = map[string]Arch{
 		CPU:        "max",
 		Console:    "efi",
 		Firmware:   "edk2-aarch64-code.fd",
+		EFIBoot:    "BOOTAA64.EFI",
 	},
 }
 

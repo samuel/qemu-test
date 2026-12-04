@@ -1,0 +1,81 @@
+package runner
+
+import (
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"samuelks.com/qemu-test/internal/arch"
+	"samuelks.com/qemu-test/internal/boot"
+	"samuelks.com/qemu-test/internal/builder"
+)
+
+// freebsdModules are loaded by the loader when the bundle carries them.
+// virtio_random feeds the virtio-rng device BootArgs attaches to the kernel's
+// entropy pool.
+var freebsdModules = []string{"virtio_random.ko"}
+
+// writeFreeBSDDisk builds the FreeBSD boot disk in dir and returns its path. The
+// root ISO holds init, the binary as /tests, the config files, and the
+// top-level directories of guestDirs (the init mounts a tmpfs on each to create
+// the rest, since the root is read-only). The disk is an EFI system partition
+// image carrying the loader as the removable-media boot file, its loader.rc,
+// the kernel, the modules, and the root ISO.
+func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, binary string, config map[string]string, guestDirs []string) (string, error) {
+	files := []builder.ImageFile{
+		{Name: "init", Data: initBin, Mode: 0o755},
+		{Name: "tests", Src: binary, Mode: 0o755},
+	}
+	for _, name := range slices.Sorted(maps.Keys(config)) {
+		files = append(files, builder.ImageFile{Name: name, Data: []byte(config[name]), Mode: 0o644})
+	}
+	rootISO := filepath.Join(dir, "root.iso")
+	slog.Debug("Building root ISO")
+	if err := builder.BuildRootISO(rootISO, files, rootDirs(guestDirs), dir); err != nil {
+		return "", fmt.Errorf("build root image: %w", err)
+	}
+
+	const kernel = "/boot/kernel/kernel"
+	esp := []builder.ImageFile{
+		{Name: "EFI/BOOT/" + a.EFIBoot, Src: env.LoaderPath},
+		{Name: kernel, Src: env.KernelPath},
+		{Name: "boot/root.iso", Src: rootISO},
+	}
+	var mods []string
+	for _, m := range freebsdModules {
+		src := filepath.Join(env.ModulesPath, m)
+		if _, err := os.Stat(src); env.ModulesPath == "" || err != nil {
+			slog.Debug("module not in bundle (not loaded)", "module", m)
+			continue
+		}
+		esp = append(esp, builder.ImageFile{Name: "boot/kernel/" + m, Src: src})
+		mods = append(mods, "/boot/kernel/"+m)
+	}
+	rc := builder.LoaderRC(a.Console, kernel, mods, "/boot/root.iso")
+	esp = append(esp, builder.ImageFile{Name: "boot/loader.rc", Data: []byte(rc)})
+
+	espPath := filepath.Join(dir, "esp.img")
+	slog.Debug("Building boot disk")
+	if err := builder.BuildESP(espPath, esp); err != nil {
+		return "", fmt.Errorf("build boot disk: %w", err)
+	}
+	return espPath, nil
+}
+
+// rootDirs returns the directories the root ISO carries: /dev for devfs, /tmp,
+// HOME, and the top-level directory of each guest path.
+func rootDirs(guestDirs []string) []string {
+	dirs := []string{"dev", "root", "tmp"}
+	for _, p := range guestDirs {
+		top, _, _ := strings.Cut(strings.TrimPrefix(path.Clean("/"+p), "/"), "/")
+		if top != "" && !slices.Contains(dirs, top) {
+			dirs = append(dirs, top)
+		}
+	}
+	return dirs
+}

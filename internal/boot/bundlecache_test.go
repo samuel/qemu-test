@@ -175,3 +175,36 @@ func TestBundleEnvLibModulesAndDTBOverrides(t *testing.T) {
 		t.Fatalf("DTBPath = %q", env.DTBPath)
 	}
 }
+
+func TestBundleEnvFreeBSD(t *testing.T) {
+	dir := t.TempDir()
+	a := arch.Arch{GOOS: "freebsd", GOARCH: "amd64"}
+	if _, err := bundleEnv(a, dir); err == nil {
+		t.Fatal("bundleEnv(empty FreeBSD bundle) = nil error")
+	}
+	for name, data := range map[string]string{
+		"loader.efi":               "loader",
+		"kernel":                   "kernel",
+		"modules/virtio_random.ko": "ko",
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, err := bundleEnv(a, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Env{
+		LoaderPath:  filepath.Join(dir, "loader.efi"),
+		KernelPath:  filepath.Join(dir, "kernel"),
+		ModulesPath: filepath.Join(dir, "modules"),
+	}
+	if env != want {
+		t.Fatalf("bundleEnv = %+v, want %+v", env, want)
+	}
+}

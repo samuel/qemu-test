@@ -106,7 +106,7 @@ func mountShares() error {
 			return fmt.Errorf("malformed test-shares.txt line %q", line)
 		}
 		tag, path, mode := f[0], f[1], f[2]
-		if err := os.MkdirAll(path, 0o755); err != nil {
+		if err := makeDir(path); err != nil {
 			warn("share %s: mkdir: %v", path, err)
 			continue
 		}
@@ -119,4 +119,9 @@ func mountShares() error {
 		}
 	}
 	return nil
+}
+
+// makeDir creates the directory p and any missing parents.
+func makeDir(p string) error {
+	return os.MkdirAll(p, 0o755)
 }

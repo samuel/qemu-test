@@ -2,7 +2,10 @@
 
 package main
 
-import "log/slog"
+import (
+	"log/slog"
+	"os"
+)
 
 func mountfs() error {
 	slog.Error("mountfs not implemented")
@@ -12,4 +15,8 @@ func mountfs() error {
 func mountShares() error {
 	warn("mountShares not implemented")
 	return nil
+}
+
+func makeDir(p string) error {
+	return os.MkdirAll(p, 0o755)
 }
