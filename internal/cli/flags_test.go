@@ -54,6 +54,10 @@ func TestValidateGuest(t *testing.T) {
 		{"freebsd -module", vmFlags{modules: MultiStringFlag{"if_em"}}, "freebsd", ""},
 		{"freebsd -append", vmFlags{cmdline: "quiet"}, "freebsd", "-append"},
 		{"freebsd -kernel", vmFlags{kernel: "k"}, "freebsd", "-kernel"},
+		{"openbsd plain", vmFlags{bundle: "b"}, "openbsd", ""},
+		{"openbsd -module", vmFlags{modules: MultiStringFlag{"x"}}, "openbsd", "-module"},
+		{"openbsd -append", vmFlags{cmdline: "quiet"}, "openbsd", "-append"},
+		{"openbsd -kernel", vmFlags{kernel: "k"}, "openbsd", "-kernel"},
 	}
 	for _, c := range cases {
 		err := c.vm.validateGuest(c.goos)

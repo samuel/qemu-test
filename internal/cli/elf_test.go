@@ -12,6 +12,27 @@ import (
 	"samuelks.com/qemu-test/internal/arch"
 )
 
+func TestCheckOpenBSDLibs(t *testing.T) {
+	cases := []struct {
+		libs    []string
+		wantErr string
+	}{
+		{nil, ""},
+		{[]string{"libc.so", "libpthread.so"}, ""},
+		{[]string{"libc.so", "libpthread.so", "libm.so"}, "libm.so"},
+	}
+	for _, c := range cases {
+		err := checkOpenBSDLibs(c.libs)
+		if c.wantErr == "" {
+			if err != nil {
+				t.Errorf("checkOpenBSDLibs(%q) = %v, want nil", c.libs, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), c.wantErr) || !strings.Contains(err.Error(), "cgo") {
+			t.Errorf("checkOpenBSDLibs(%q) = %v, want an error naming %s and cgo", c.libs, err, c.wantErr)
+		}
+	}
+}
+
 func TestElfGOARCH(t *testing.T) {
 	cases := []struct {
 		machine elf.Machine
@@ -59,6 +80,7 @@ func TestElfGOOS(t *testing.T) {
 		{elf.ELFOSABI_NONE, "linux"},
 		{elf.ELFOSABI_LINUX, "linux"},
 		{elf.ELFOSABI_FREEBSD, "freebsd"},
+		{elf.ELFOSABI_OPENBSD, "openbsd"},
 		{elf.ELFOSABI_NETBSD, ""},
 		{elf.ELFOSABI_SOLARIS, ""},
 	}
@@ -68,7 +90,7 @@ func TestElfGOOS(t *testing.T) {
 			t.Errorf("elfGOOS(%s) = %q, %v, want %q", c.abi, got, ok, c.want)
 		}
 	}
-	for _, goos := range arch.OSes() {
+	for _, goos := range append(arch.OSes(), "openbsd") {
 		found := false
 		for _, c := range cases {
 			found = found || c.want == goos
@@ -100,7 +122,7 @@ func TestDetectTarget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds binaries")
 	}
-	for _, target := range []string{"linux/amd64", "linux/arm64", "linux/s390x", "linux/ppc64le", "freebsd/amd64", "freebsd/arm64"} {
+	for _, target := range []string{"linux/amd64", "linux/arm64", "linux/s390x", "linux/ppc64le", "freebsd/amd64", "freebsd/arm64", "openbsd/amd64", "openbsd/arm64"} {
 		goos, goarch, _ := strings.Cut(target, "/")
 		bin := buildHello(t, "GOOS="+goos, "GOARCH="+goarch, "CGO_ENABLED=0")
 		gotOS, gotArch, err := detectTarget(bin)
@@ -113,6 +135,18 @@ func TestDetectTarget(t *testing.T) {
 		bin := buildHello(t, "GOOS=netbsd", "GOARCH=amd64", "CGO_ENABLED=0")
 		if _, _, err := detectTarget(bin); err == nil || !strings.Contains(err.Error(), "OS ABI") {
 			t.Errorf("detectTarget(netbsd) error = %v, want an unsupported OS ABI error", err)
+		}
+	})
+
+	t.Run("dynamic OpenBSD", func(t *testing.T) {
+		bin := buildHello(t, "GOOS=openbsd", "GOARCH=amd64", "CGO_ENABLED=0")
+		f, err := elf.Open(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close() //nolint:errcheck // read-only
+		if !slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP }) {
+			t.Error("OpenBSD binary has no PT_INTERP; the detectTarget case above no longer covers it")
 		}
 	})
 

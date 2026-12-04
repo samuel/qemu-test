@@ -112,7 +112,7 @@ func (v *vmFlags) validate() error {
 	return nil
 }
 
-// validateGuest rejects flags that only apply to a Linux guest.
+// validateGuest rejects flags the guest OS does not support.
 func (v *vmFlags) validateGuest(goos string) error {
 	if goos == "linux" {
 		return nil
@@ -122,6 +122,8 @@ func (v *vmFlags) validateGuest(goos string) error {
 		return fmt.Errorf("-append is not supported for %s guests", goos)
 	case v.kernel != "":
 		return fmt.Errorf("-kernel takes a Linux kernel; use -bundle for %s guests", goos)
+	case goos == "openbsd" && len(v.modules) != 0:
+		return errors.New("-module is not supported for openbsd guests: OpenBSD has no loadable kernel modules")
 	}
 	return nil
 }

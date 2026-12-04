@@ -4,18 +4,21 @@ import (
 	"debug/elf"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // detectTarget returns the GOOS and GOARCH of the executable at path, read from
 // its ELF header, so the guest OS and architecture follow the binary. It rejects
-// files the guest could not run: anything that is not a Linux or FreeBSD ELF
-// executable, and dynamically linked binaries, since the guest has no dynamic
-// loader or libraries.
+// files the guest could not run: anything that is not a Linux, FreeBSD, or
+// OpenBSD ELF executable, and dynamically linked Linux and FreeBSD binaries,
+// since those guests have no dynamic loader or libraries. OpenBSD binaries are
+// always dynamic (system calls must go through libc), so they may link only the
+// libraries a CGO_ENABLED=0 build uses, which the guest carries.
 func detectTarget(path string) (goos, goarch string, err error) {
 	f, err := elf.Open(path)
 	if err != nil {
 		if _, ok := errors.AsType[*elf.FormatError](err); ok {
-			return "", "", fmt.Errorf("%s is not an ELF executable (build with GOOS=linux or GOOS=freebsd)", path)
+			return "", "", fmt.Errorf("%s is not an ELF executable (build with GOOS=linux, freebsd, or openbsd)", path)
 		}
 		return "", "", err
 	}
@@ -25,14 +28,24 @@ func detectTarget(path string) (goos, goarch string, err error) {
 	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
 		return "", "", fmt.Errorf("%s is not an executable (ELF type %s)", path, f.Type)
 	}
-	for _, p := range f.Progs {
-		if p.Type == elf.PT_INTERP {
-			return "", "", fmt.Errorf("%s is dynamically linked; the guest has no dynamic loader (build with CGO_ENABLED=0)", path)
-		}
-	}
 	goos, ok := elfGOOS(f.OSABI)
 	if !ok {
-		return "", "", fmt.Errorf("%s: unsupported ELF OS ABI %s (build with GOOS=linux or GOOS=freebsd)", path, f.OSABI)
+		return "", "", fmt.Errorf("%s: unsupported ELF OS ABI %s (build with GOOS=linux, freebsd, or openbsd)", path, f.OSABI)
+	}
+	if goos == "openbsd" {
+		libs, err := f.ImportedLibraries()
+		if err != nil {
+			return "", "", fmt.Errorf("%s: read needed libraries: %w", path, err)
+		}
+		if err := checkOpenBSDLibs(libs); err != nil {
+			return "", "", fmt.Errorf("%s: %w", path, err)
+		}
+	} else {
+		for _, p := range f.Progs {
+			if p.Type == elf.PT_INTERP {
+				return "", "", fmt.Errorf("%s is dynamically linked; %s guests have no dynamic loader (build with CGO_ENABLED=0)", path, goos)
+			}
+		}
 	}
 	goarch, ok = elfGOARCH(f.Machine, f.Class, f.Data)
 	if !ok {
@@ -41,14 +54,30 @@ func detectTarget(path string) (goos, goarch string, err error) {
 	return goos, goarch, nil
 }
 
-// elfGOOS maps an ELF header's OS ABI to a GOOS. Go's linker marks FreeBSD
-// binaries ELFOSABI_FREEBSD and leaves Linux binaries at ELFOSABI_NONE.
+// openbsdLibs are the libraries a CGO_ENABLED=0 OpenBSD build links.
+var openbsdLibs = []string{"libc.so", "libpthread.so"}
+
+// checkOpenBSDLibs rejects an OpenBSD binary's needed libraries when the guest
+// does not carry one of them, which in practice means a cgo build.
+func checkOpenBSDLibs(libs []string) error {
+	for _, lib := range libs {
+		if !slices.Contains(openbsdLibs, lib) {
+			return fmt.Errorf("needs %s, which OpenBSD guests do not carry (cgo is not supported; build with CGO_ENABLED=0)", lib)
+		}
+	}
+	return nil
+}
+
+// elfGOOS maps an ELF header's OS ABI to a GOOS. Go's linker marks FreeBSD and
+// OpenBSD binaries with their OS ABI and leaves Linux binaries at ELFOSABI_NONE.
 func elfGOOS(abi elf.OSABI) (string, bool) {
 	switch abi {
 	case elf.ELFOSABI_NONE, elf.ELFOSABI_LINUX:
 		return "linux", true
 	case elf.ELFOSABI_FREEBSD:
 		return "freebsd", true
+	case elf.ELFOSABI_OPENBSD:
+		return "openbsd", true
 	}
 	return "", false
 }
