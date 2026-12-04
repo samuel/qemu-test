@@ -18,10 +18,12 @@ type Config struct {
 
 // Source describes one input to a bundle build: a plain source downloads a
 // single file to Dst, an archive source selects files from it via Files. The
-// download location is either an explicit URL or a Debian package, not both.
+// download location is exactly one of an explicit URL, a Debian package, or a
+// FreeBSD package.
 type Source struct {
 	URL     string            `json:"url,omitempty"`
-	Debian  *DebianRef        `json:"debian,omitempty"` // resolve URL from a Debian Packages index
+	Debian  *DebianRef        `json:"debian,omitempty"`  // resolve URL from a Debian Packages index
+	FreeBSD *FreeBSDPkgRef    `json:"freebsd,omitempty"` // resolve URL from a FreeBSD pkgbase index
 	Archive bool              `json:"archive,omitempty"`
 	Dst     string            `json:"dst,omitempty"`   // output path for a plain file
 	Files   map[string]string `json:"files,omitempty"` // glob -> dst, archive sources only
@@ -40,17 +42,34 @@ type DebianRef struct {
 	Package   string `json:"package"`   // target package template, {abi} substituted
 }
 
-// label identifies the source in error and log messages; a Debian source has no
-// URL until it is resolved.
+// label identifies the source in error and log messages; a Debian or FreeBSD
+// source has no URL until it is resolved.
 func (s Source) label() string {
 	switch {
 	case s.URL != "":
 		return s.URL
 	case s.Debian != nil:
 		return "debian:" + s.Debian.Package
+	case s.FreeBSD != nil:
+		return "freebsd:" + s.FreeBSD.Package
 	default:
 		return "?"
 	}
+}
+
+// locations counts the download locations the source sets.
+func (s Source) locations() int {
+	var n int
+	if s.URL != "" {
+		n++
+	}
+	if s.Debian != nil {
+		n++
+	}
+	if s.FreeBSD != nil {
+		n++
+	}
+	return n
 }
 
 func (d *DebianRef) validate() error {
@@ -85,15 +104,17 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, errors.New("config has no sources")
 	}
 	for i, s := range cfg.Sources {
-		switch {
-		case s.URL == "" && s.Debian == nil:
-			return nil, fmt.Errorf("source %d: exactly one of \"url\" or \"debian\" is required", i)
-		case s.URL != "" && s.Debian != nil:
-			return nil, fmt.Errorf("source %d (%s): \"url\" and \"debian\" are mutually exclusive", i, s.label())
+		if n := s.locations(); n != 1 {
+			return nil, fmt.Errorf("source %d (%s): exactly one of \"url\", \"debian\", or \"freebsd\" is required", i, s.label())
 		}
 		if s.Debian != nil {
 			if err := s.Debian.validate(); err != nil {
 				return nil, fmt.Errorf("source %d: debian: %w", i, err)
+			}
+		}
+		if s.FreeBSD != nil {
+			if err := s.FreeBSD.validate(); err != nil {
+				return nil, fmt.Errorf("source %d: freebsd: %w", i, err)
 			}
 		}
 		switch {

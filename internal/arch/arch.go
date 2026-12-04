@@ -303,27 +303,55 @@ var linuxArches = map[string]Arch{
 	},
 }
 
+// freebsdBundleConfig is the default FreeBSD boot bundle for a pkgbase
+// architecture: loader_simp.efi from FreeBSD-bootloader, and the GENERIC kernel
+// and its modules from FreeBSD-kernel-generic, both from the newest release.
+func freebsdBundleConfig(pkgArch string) *bundler.Config {
+	ref := func(pkg string) *bundler.FreeBSDPkgRef {
+		return &bundler.FreeBSDPkgRef{Mirror: "https://pkg.freebsd.org", Arch: pkgArch, Package: pkg}
+	}
+	return &bundler.Config{
+		Sources: []bundler.Source{
+			{
+				FreeBSD: ref("FreeBSD-bootloader"),
+				Archive: true,
+				Files:   map[string]string{"boot/loader_simp.efi": "loader.efi"},
+			},
+			{
+				FreeBSD: ref("FreeBSD-kernel-generic"),
+				Archive: true,
+				Files: map[string]string{
+					"boot/kernel/kernel": "kernel",
+					"boot/kernel/*.ko":   "modules/",
+				},
+			},
+		},
+	}
+}
+
 // freebsdArches is the registry of FreeBSD guests keyed by GOARCH. edk2 runs the
 // FreeBSD loader, which boots the kernel; Console is the loader's console.
 var freebsdArches = map[string]Arch{
 	"amd64": {
-		GOOS:       "freebsd",
-		GOARCH:     "amd64",
-		QEMUBinary: "qemu-system-x86_64",
-		Machine:    "q35",
-		Console:    "comconsole",
-		Firmware:   "edk2-x86_64-code.fd",
-		EFIBoot:    "BOOTX64.EFI",
+		GOOS:         "freebsd",
+		GOARCH:       "amd64",
+		QEMUBinary:   "qemu-system-x86_64",
+		Machine:      "q35",
+		Console:      "comconsole",
+		Firmware:     "edk2-x86_64-code.fd",
+		EFIBoot:      "BOOTX64.EFI",
+		BundleConfig: freebsdBundleConfig("amd64"),
 	},
 	"arm64": {
-		GOOS:       "freebsd",
-		GOARCH:     "arm64",
-		QEMUBinary: "qemu-system-aarch64",
-		Machine:    "virt",
-		CPU:        "max",
-		Console:    "efi",
-		Firmware:   "edk2-aarch64-code.fd",
-		EFIBoot:    "BOOTAA64.EFI",
+		GOOS:         "freebsd",
+		GOARCH:       "arm64",
+		QEMUBinary:   "qemu-system-aarch64",
+		Machine:      "virt",
+		CPU:          "max",
+		Console:      "efi",
+		Firmware:     "edk2-aarch64-code.fd",
+		EFIBoot:      "BOOTAA64.EFI",
+		BundleConfig: freebsdBundleConfig("aarch64"),
 	},
 }
 

@@ -468,6 +468,8 @@ a selection mode.
 - `"url"`: an `http(s)` URL, downloaded and cached. Any other value is read as a local file
   path, so you can repack local artifacts too.
 - `"debian"`: a Debian package resolved from a repository's package index (see below).
+- `"freebsd"`: a FreeBSD pkgbase package resolved from the newest release's package index (see
+  below).
 
 **Selection mode**, one of:
 
@@ -508,10 +510,39 @@ default `amd64` bundle is:
 }
 ```
 
+### FreeBSD packages
+
+A `freebsd` block names a pkgbase package (`mirror`, `arch` as pkg spells it — `amd64` or
+`aarch64` — and `package`). The bundler lists the mirror for `FreeBSD:<major>:<arch>`
+repositories, takes the highest major with a `base_release_<N>` package set and the highest
+`N` in it, reads that set's `packagesite.pkg` index, and downloads the package. A `.pkg` is a
+zstd tar with absolute member paths, which globs match without the leading `/`. The listings
+and the index are cached; `-refresh` picks up a new release or patch level. The default FreeBSD
+`amd64` bundle is:
+
+```json
+{
+  "sources": [
+    {
+      "freebsd": {"mirror": "https://pkg.freebsd.org", "arch": "amd64", "package": "FreeBSD-bootloader"},
+      "archive": true,
+      "files": {"boot/loader_simp.efi": "loader.efi"}
+    },
+    {
+      "freebsd": {"mirror": "https://pkg.freebsd.org", "arch": "amd64", "package": "FreeBSD-kernel-generic"},
+      "archive": true,
+      "files": {"boot/kernel/kernel": "kernel", "boot/kernel/*.ko": "modules/"}
+    }
+  ]
+}
+```
+
+A FreeBSD bundle (default or `-bundle`) holds `loader.efi`, `kernel`, and optionally `modules/`.
+
 ### Selection semantics
 
-- **Input archives** may be a newc **cpio** (e.g. a Linux `initrd`), a **tar**, or a Debian
-  **`.deb`** (its `data.tar` member, the installed files, is read). Any may be compressed with
+- **Input archives** may be a newc **cpio** (e.g. a Linux `initrd`), a **tar** (including a
+  FreeBSD `.pkg`), or a Debian **`.deb`** (its `data.tar` member, the installed files, is read). Any may be compressed with
   gzip, xz, or zstd. The format is detected by content, not extension.
 - **Globs** use doublestar semantics: `*` matches within one path segment, `**` matches any
   depth (`usr/lib/modules/**` is the whole tree).

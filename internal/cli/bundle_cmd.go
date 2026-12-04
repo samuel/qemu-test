@@ -59,8 +59,10 @@ Usage:
   qemu-test bundle -config <config.json> -o <bundle.tgz> [flags]
 
 The config is a JSON object with one key "sources" whose value is an array of
-sources. A source is located by a "url" or by a "debian" block, which resolves
-the current version of a package from a Debian Packages index. A plain source
+sources. A source is located by a "url", by a "debian" block, which resolves
+the current version of a package from a Debian Packages index, or by a
+"freebsd" block, which resolves a pkgbase package from the newest FreeBSD
+release. A plain source
 downloads one file to its "dst"; an archive source (cpio, tar, or .deb, under
 gzip/xz/zstd) selects files via "files" (glob -> dst). Globs use doublestar semantics: "*"
 matches within a path segment, "**" any depth. A dst ending in "/" is a

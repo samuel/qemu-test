@@ -39,7 +39,9 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 		return errors.New("bundler: no config")
 	}
 	// Only a config that fetches over the network needs a cache dir.
-	needCache := slices.ContainsFunc(cfg.Sources, func(s Source) bool { return cache.IsHTTPURL(s.URL) })
+	needCache := slices.ContainsFunc(cfg.Sources, func(s Source) bool {
+		return cache.IsHTTPURL(s.URL) || s.Debian != nil || s.FreeBSD != nil
+	})
 	switch {
 	case cacheDir != "":
 		if err := os.MkdirAll(cacheDir, 0o755); err != nil {
@@ -55,13 +57,21 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 	client := http.DefaultClient
 	out := make(map[string]entry)
 	for _, src := range cfg.Sources {
-		// A Debian source has no fixed URL; resolve it against the repo index first.
-		if src.Debian != nil {
-			url, err := resolveDebianURL(ctx, client, src.Debian, cacheDir, refresh)
-			if err != nil {
-				return fmt.Errorf("%s: %w", src.label(), err)
-			}
-			src.URL = url
+		// A Debian or FreeBSD source has no fixed URL; resolve it against the
+		// repo index first.
+		var resolved string
+		var err error
+		switch {
+		case src.Debian != nil:
+			resolved, err = resolveDebianURL(ctx, client, src.Debian, cacheDir, refresh)
+		case src.FreeBSD != nil:
+			resolved, err = resolveFreeBSDPkgURL(ctx, client, src.FreeBSD, cacheDir, refresh)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", src.label(), err)
+		}
+		if resolved != "" {
+			src.URL = resolved
 		}
 		local, err := fetchSource(ctx, client, src.URL, cacheDir, refresh)
 		if err != nil {
