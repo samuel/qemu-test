@@ -383,7 +383,7 @@ wrapper's `-arch`) and the tool picks the matching qemu binary. Every arch has a
 | `ppc64` | `qemu-system-ppc64` | Big-endian POWER. debian-ports `linux-binary` + `linux-modules` packages: kernel + full module set |
 | `ppc64le` | `qemu-system-ppc64` | Little-endian POWER. Debian trixie `linux-image` package, as for amd64 |
 | `s390x` | `qemu-system-s390x` | Big-endian IBM Z. Debian trixie `linux-image` package. PCI devices attach via zPCI: qemu wraps a device added with `-qemu.device` automatically, so don't add an explicit `zpci` device |
-| `loong64` | `qemu-system-loongarch64` | LoongArch. debian-ports `linux-image` package. Boots through edk2 firmware (`edk2-loongarch64-code.fd`, located in qemu's data dir and passed via `-bios`) to get ACPI tables |
+| `loong64` | `qemu-system-loongarch64` | LoongArch. Debian unstable `linux-binary` + `linux-modules` packages: kernel + full module set. Boots through edk2 firmware (`edk2-loongarch64-code.fd`, located in qemu's data dir and passed via `-bios`) to get ACPI tables |
 
 `s390x` and `ppc64` are **big-endian**: the test binary is cross-compiled for that `GOARCH`, so
 the guest code runs big-endian, catching byte-order bugs a little-endian host can't.

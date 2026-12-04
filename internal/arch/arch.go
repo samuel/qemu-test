@@ -150,8 +150,9 @@ var arches = map[string]Arch{
 			},
 		},
 	},
-	// Not a Debian release arch, so the bundle comes from debian-ports: one
-	// linux-image .deb with the kernel and the full module set.
+	// An official Debian arch since forky, but not in trixie, so the bundle comes
+	// from unstable: the kernel from linux-binary plus the matching module tree
+	// from linux-modules (one shared via/abiDep keeps them version-matched).
 	"loong64": {
 		Name:       "loong64",
 		GOARCH:     "loong64",
@@ -164,19 +165,29 @@ var arches = map[string]Arch{
 			Sources: []bundler.Source{
 				{
 					Debian: &bundler.DebianRef{
-						Mirror:    "https://deb.debian.org/debian-ports",
+						Mirror:    "https://deb.debian.org/debian",
 						Suite:     "unstable",
 						Component: "main",
 						Arch:      "loong64",
 						Via:       "linux-image-loong64",
 						AbiDep:    "linux-image-{abi}-loong64",
-						Package:   "linux-image-{abi}-loong64",
+						Package:   "linux-binary-{abi}-loong64",
 					},
 					Archive: true,
-					Files: map[string]string{
-						"boot/vmlinuz-*":         "vmlinuz",
-						"usr/lib/modules/*/./**": "modules/",
+					Files:   map[string]string{"usr/lib/modules/*/vmlinuz": "vmlinuz"},
+				},
+				{
+					Debian: &bundler.DebianRef{
+						Mirror:    "https://deb.debian.org/debian",
+						Suite:     "unstable",
+						Component: "main",
+						Arch:      "loong64",
+						Via:       "linux-image-loong64",
+						AbiDep:    "linux-image-{abi}-loong64",
+						Package:   "linux-modules-{abi}-loong64",
 					},
+					Archive: true,
+					Files:   map[string]string{"usr/lib/modules/*/./**": "modules/"},
 				},
 			},
 		},
@@ -216,7 +227,7 @@ var arches = map[string]Arch{
 		},
 	},
 	// Big-endian PowerPC is not a Debian release arch, so the bundle is built from
-	// debian-ports .debs: the vmlinux from linux-binary plus the matching module
+	// debian-ports .debs: the kernel from linux-binary plus the matching module
 	// tree from linux-modules (one shared via/abiDep keeps them version-matched).
 	"ppc64": {
 		Name:       "ppc64",
@@ -238,7 +249,7 @@ var arches = map[string]Arch{
 						Package:   "linux-binary-{abi}-powerpc64",
 					},
 					Archive: true,
-					Files:   map[string]string{"boot/vmlinux-*": "vmlinuz"},
+					Files:   map[string]string{"usr/lib/modules/*/vmlinuz": "vmlinuz"},
 				},
 				{
 					Debian: &bundler.DebianRef{

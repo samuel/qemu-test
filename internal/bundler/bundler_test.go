@@ -191,6 +191,18 @@ func TestAddArchiveMultiMatchNonDirDst(t *testing.T) {
 	}
 }
 
+func TestAddArchiveUnmatchedGlob(t *testing.T) {
+	data := cpioBytes(t, false, regRec("usr/lib/modules/7.0/vmlinuz", "k"))
+	src := Source{URL: "x", Archive: true, Files: map[string]string{
+		"usr/lib/modules/*/vmlinuz": "vmlinuz",
+		"boot/vmlinux-*":            "vmlinux",
+	}}
+	err := addArchive(src, writeTemp(t, data), map[string]entry{})
+	if err == nil || !strings.Contains(err.Error(), `"boot/vmlinux-*" matched no files`) {
+		t.Fatalf("err = %v, want an unmatched-glob error", err)
+	}
+}
+
 func TestLoadConfigValidation(t *testing.T) {
 	cases := map[string]string{
 		"missing url":      `{"sources": [{"dst": "vmlinuz"}]}`,

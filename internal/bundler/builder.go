@@ -154,9 +154,11 @@ func addArchive(src Source, local string, out map[string]entry) error {
 	if err != nil {
 		return err
 	}
+	// An unmatched glob usually means the upstream layout changed; failing here
+	// beats building a bundle that is missing its kernel or modules.
 	for i := range rules {
 		if matches[i] == 0 {
-			slog.Warn("glob matched no files in archive", "archive", src.URL, "glob", rules[i].pp.glob)
+			return fmt.Errorf("glob %q matched no files in archive %s", rules[i].pp.glob, src.URL)
 		}
 	}
 	return nil
