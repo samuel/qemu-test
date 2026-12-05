@@ -1,7 +1,7 @@
 // Package runner builds the guest boot image (init + the binary to run + its
-// configuration: a Linux initramfs, or a FreeBSD boot disk), launches the
-// target's qemu binary, and parses the serial console for the binary's output
-// and exit status.
+// configuration: a Linux initramfs, a FreeBSD boot disk, or an OpenBSD root
+// image), launches the target's qemu binary, and parses the serial console for
+// the binary's output and exit status.
 package runner
 
 import (
@@ -44,7 +44,7 @@ type Options struct {
 	Refresh        bool          // re-validate a URL kernel or bundle against the remote
 	Modules        []string      // kernel modules to load in the guest before the binary runs
 	Mem            string        // guest RAM (-mem), used for the module-size guardrail
-	Binary         string        // host path of the static Linux executable to run in the guest
+	Binary         string        // host path of the executable to run in the guest
 	Args           []string      // argv passed to the binary
 	Env            []string      // KEY=VALUE env for the binary
 	WorkDir        string        // guest working directory for the binary; "" leaves it at /
@@ -236,6 +236,10 @@ func Run(ctx context.Context, o Options) (int, error) {
 			return 0, err
 		}
 		shareArgs = append(shareArgs, modArgs...)
+	case "openbsd":
+		if bc.DiskPath, err = writeOpenBSDImage(tempPath, a, env, initBin, o, shares, config); err != nil {
+			return 0, err
+		}
 	default:
 		if bc.InitrdPath, err = writeLinuxInitramfs(tempPath, o, env, shares, initBin, bin, config); err != nil {
 			return 0, err

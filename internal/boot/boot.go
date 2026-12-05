@@ -24,7 +24,8 @@ type Env struct {
 	KernelPath  string
 	ModulesPath string // modules tree, or "" if none
 	DTBPath     string // device tree to pass via -dtb, or "" if none
-	LoaderPath  string // FreeBSD EFI loader
+	LoaderPath  string // FreeBSD or OpenBSD EFI loader
+	RootPath    string // OpenBSD files for the root image (ld.so, libraries, tools)
 }
 
 // Options carries the inputs Resolve needs.
