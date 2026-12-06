@@ -163,7 +163,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 	var firmwarePath string
 	if a.Firmware != "" && !userSetFirmware(o.QEMUArgs) {
 		hint := "-bios /path/to/" + a.Firmware
-		if a.GOOS == "freebsd" {
+		if a.GOOS != "linux" {
 			hint = "-drive if=pflash,format=raw,readonly=on,file=/path/to/" + a.Firmware
 		}
 		var err error
@@ -251,7 +251,12 @@ func Run(ctx context.Context, o Options) (int, error) {
 	if o.Keep {
 		slog.Info("qemu command (-keep)", "cmdline", quoteCommand(a.QEMUBinary, qemuArgs))
 	}
-	qcmd := exec.CommandContext(ctx, a.QEMUBinary, qemuArgs...)
+	// qctx also ends when the watchdog kills a stalled guest.
+	qctx, qcancel := context.WithCancel(ctx)
+	defer qcancel()
+	qcmd := exec.CommandContext(qctx, a.QEMUBinary, qemuArgs...)
+	wd := &watchdog{markers: stallMarkers[a.GOOS], grace: stallGrace, kill: qcancel}
+	defer wd.stop()
 	// Set once the QMP handshake completes. The guest forwards QMP commands by
 	// printing "[QMP]<json>", which tests only do well after boot.
 	var qmpConn atomic.Pointer[qmp.Conn]
@@ -281,6 +286,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 		fn: func(key, line []byte) error {
 			recordTail(line)
 			if len(key) == 0 {
+				wd.check(line)
 				slog.Debug(string(line))
 				return nil
 			}
@@ -301,6 +307,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 			}
 			return nil
 		},
+		partial: wd.check,
 	}
 	qcmd.Stdout = lp
 	qcmd.Stderr = lp
@@ -323,7 +330,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 		return 0, err
 	}
 	stdout.flush()
-	if waitErr != nil {
+	if waitErr != nil && !wd.killed.Load() {
 		// A context kill surfaces as a generic Wait error (qemu was SIGKILLed);
 		// report the cause instead.
 		switch {
@@ -340,6 +347,8 @@ func Run(ctx context.Context, o Options) (int, error) {
 		return 0, errors.New("guest: " + v.failure)
 	case v.exited:
 		return v.code, nil
+	case wd.line != "":
+		return 0, &noVerdictError{msg: "guest kernel failed: " + wd.line, tail: tail}
 	}
 	// A clean qemu exit with no verdict means the guest powered off without
 	// printing [TESTS:EXIT]/[TESTS:FAIL]: a boot or init failure.

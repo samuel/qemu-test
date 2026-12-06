@@ -3,8 +3,11 @@ package runner
 import "bytes"
 
 type logParser struct {
-	fn  func(key, line []byte) error
-	buf []byte
+	fn func(key, line []byte) error
+	// partial, when set, sees the unterminated tail left after each Write, such
+	// as a prompt waiting for input.
+	partial func(line []byte)
+	buf     []byte
 }
 
 func (l *logParser) Write(b []byte) (int, error) {
@@ -26,6 +29,9 @@ func (l *logParser) Write(b []byte) (int, error) {
 	if off != 0 {
 		n := copy(l.buf, l.buf[off:])
 		l.buf = l.buf[:n]
+	}
+	if l.partial != nil && len(l.buf) != 0 {
+		l.partial(l.buf)
 	}
 	return len(b), nil
 }

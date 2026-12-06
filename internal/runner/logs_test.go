@@ -77,3 +77,20 @@ func TestLogParserNonControlLine(t *testing.T) {
 		t.Fatalf("recs = %v, want %v", recs, want)
 	}
 }
+
+// partial sees the unterminated tail after each write, such as a prompt.
+func TestLogParserPartial(t *testing.T) {
+	var parts []string
+	lp := &logParser{
+		fn:      func(key, line []byte) error { return nil },
+		partial: func(line []byte) { parts = append(parts, string(line)) },
+	}
+	for _, c := range []string{"boot\nroot dev", "ice: ", "\n"} {
+		if _, err := lp.Write([]byte(c)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []string{"root dev", "root device: "}; !reflect.DeepEqual(parts, want) {
+		t.Fatalf("partials = %q, want %q", parts, want)
+	}
+}

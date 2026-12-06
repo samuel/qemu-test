@@ -20,7 +20,9 @@ func TestLookupArch(t *testing.T) {
 		{"linux", "bogus", "amd64"},
 		{"freebsd", "riscv64", "amd64, arm64"},
 		{"freebsd", "386", "amd64, arm64"},
-		{"plan9", "amd64", "freebsd, linux"},
+		{"openbsd", "riscv64", "amd64, arm64"},
+		{"openbsd", "386", "amd64, arm64"},
+		{"plan9", "amd64", "freebsd, linux, openbsd"},
 	} {
 		_, err := Lookup(tt.goos, tt.goarch)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -78,6 +80,58 @@ func TestBootArgsFreeBSD(t *testing.T) {
 		got := a.BootArgs(BootConfig{FirmwarePath: "/fw/code.fd", DiskPath: "/tmp/esp.img", QMPSock: "/tmp/q"})
 		if !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("freebsd/%s BootArgs =\n%q\nwant\n%q", tt.goarch, got, tt.want)
+		}
+	}
+}
+
+// Every OpenBSD target needs a firmware image and an EFI boot file name.
+func TestOpenBSDDefaults(t *testing.T) {
+	for _, goarch := range Names("openbsd") {
+		a, err := Lookup("openbsd", goarch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Firmware == "" || a.EFIBoot == "" {
+			t.Errorf("openbsd/%s is missing a default: %+v", goarch, a)
+		}
+	}
+}
+
+func TestBootArgsOpenBSD(t *testing.T) {
+	tests := []struct {
+		goarch string
+		want   []string
+	}{
+		{"amd64", []string{
+			"-drive", "if=pflash,format=raw,readonly=on,file=/fw/code.fd",
+			"-drive", "if=virtio,format=raw,readonly=on,file=/tmp/root.img",
+			"-machine", "q35",
+			"-serial", "stdio",
+			"-display", "none",
+			"-no-reboot",
+			"-device", "virtio-rng-pci",
+			"-qmp", "unix:/tmp/q,server=on,wait=off",
+		}},
+		{"arm64", []string{
+			"-drive", "if=pflash,format=raw,readonly=on,file=/fw/code.fd",
+			"-drive", "if=virtio,format=raw,readonly=on,file=/tmp/root.img",
+			"-machine", "virt",
+			"-cpu", "max,sve=off,sme=off",
+			"-serial", "stdio",
+			"-display", "none",
+			"-no-reboot",
+			"-device", "virtio-rng-pci",
+			"-qmp", "unix:/tmp/q,server=on,wait=off",
+		}},
+	}
+	for _, tt := range tests {
+		a, err := Lookup("openbsd", tt.goarch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := a.BootArgs(BootConfig{FirmwarePath: "/fw/code.fd", DiskPath: "/tmp/root.img", QMPSock: "/tmp/q"})
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("openbsd/%s BootArgs =\n%q\nwant\n%q", tt.goarch, got, tt.want)
 		}
 	}
 }

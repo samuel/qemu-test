@@ -90,7 +90,7 @@ func TestElfGOOS(t *testing.T) {
 			t.Errorf("elfGOOS(%s) = %q, %v, want %q", c.abi, got, ok, c.want)
 		}
 	}
-	for _, goos := range append(arch.OSes(), "openbsd") {
+	for _, goos := range arch.OSes() {
 		found := false
 		for _, c := range cases {
 			found = found || c.want == goos

@@ -14,18 +14,18 @@ import (
 // Arch is the per-target configuration needed to boot a guest.
 // -kernel/-bundle override the defaults for any target.
 type Arch struct {
-	GOOS       string   // guest OS: "linux" or "freebsd"
+	GOOS       string   // guest OS: "linux", "freebsd", or "openbsd"
 	GOARCH     string   // GOARCH for cross-compiling init + the test binary
 	QEMUBinary string   // qemu system emulator, e.g. "qemu-system-x86_64"
 	Machine    string   // -machine value; "" omits it
 	CPU        string   // -cpu value under TCG; "" omits it
-	Console    string   // Linux: kernel console= device, e.g. "ttyS0"; FreeBSD: loader console
+	Console    string   // Linux: kernel console= device, e.g. "ttyS0"; BSD: loader console
 	RNGDevice  string   // virtio-rng qemu device; "" defaults to "virtio-rng-pci"
 	KernelURL  string   // default bare-kernel URL, downloaded and cached
-	Firmware   string   // firmware blob filename to locate; Linux passes it via -bios, FreeBSD as pflash
+	Firmware   string   // firmware blob filename to locate; Linux passes it via -bios, the BSDs as pflash
 	Cmdline    []string // extra kernel -append tokens, merged after console=
 	ExtraArgs  []string // extra qemu argv, appended verbatim
-	EFIBoot    string   // FreeBSD: removable-media boot file name, e.g. "BOOTX64.EFI"
+	EFIBoot    string   // BSD: removable-media boot file name, e.g. "BOOTX64.EFI"
 
 	// Boot bundle: an archive or directory carrying the kernel together with its
 	// matching modules (and optional device tree). The in-bundle paths default to
@@ -357,10 +357,36 @@ var freebsdArches = map[string]Arch{
 	},
 }
 
+// openbsdArches is the registry of OpenBSD guests keyed by GOARCH. edk2 runs
+// OpenBSD's efiboot from the root image, which boots the kernel; Console is the
+// loader's serial console, empty on arm64, where the loader takes it from ACPI
+// SPCR.
+var openbsdArches = map[string]Arch{
+	"amd64": {
+		GOOS:       "openbsd",
+		GOARCH:     "amd64",
+		QEMUBinary: "qemu-system-x86_64",
+		Machine:    "q35",
+		Console:    "com0",
+		Firmware:   "edk2-x86_64-code.fd",
+		EFIBoot:    "BOOTX64.EFI",
+	},
+	"arm64": {
+		GOOS:       "openbsd",
+		GOARCH:     "arm64",
+		QEMUBinary: "qemu-system-aarch64",
+		Machine:    "virt",
+		CPU:        "max,sve=off,sme=off", // the OpenBSD kernel faults on SVE and SME
+		Firmware:   "edk2-aarch64-code.fd",
+		EFIBoot:    "BOOTAA64.EFI",
+	},
+}
+
 // registry maps a guest OS to its architectures.
 var registry = map[string]map[string]Arch{
 	"linux":   linuxArches,
 	"freebsd": freebsdArches,
+	"openbsd": openbsdArches,
 }
 
 // Lookup returns the configuration for the guest goos/goarch, or an error
@@ -399,9 +425,9 @@ func (a Arch) String() string {
 type BootConfig struct {
 	KernelPath   string // Linux kernel
 	DTBPath      string // device tree to pass via -dtb; "" omits it
-	FirmwarePath string // firmware blob (-bios on Linux, pflash on FreeBSD); "" omits it
+	FirmwarePath string // firmware blob (-bios on Linux, pflash on the BSDs); "" omits it
 	InitrdPath   string // Linux initramfs
-	DiskPath     string // FreeBSD boot disk (EFI system partition image)
+	DiskPath     string // FreeBSD boot disk (EFI system partition image) or OpenBSD root image
 	QMPSock      string
 	KVM          bool     // append -enable-kvm and use -cpu host
 	UserSetCPU   bool     // user passed -cpu via -qemu.arg; suppress the tool's -cpu
@@ -412,16 +438,12 @@ type BootConfig struct {
 // binary itself. They are appended after the user's qemu args so the tool's
 // -append wins, matching qemu's last-wins rule for the kernel command line.
 //
-// A Linux guest boots its kernel and initramfs directly. A FreeBSD guest boots
-// edk2 from pflash, which runs the loader from the boot disk.
+// A Linux guest boots its kernel and initramfs directly. A BSD guest boots
+// edk2 from pflash, which runs the loader from the boot disk. OpenBSD's disk is
+// its read-only root image.
 func (a Arch) BootArgs(c BootConfig) []string {
 	var args []string
-	if a.GOOS == "freebsd" {
-		if c.FirmwarePath != "" {
-			args = append(args, "-drive", "if=pflash,format=raw,readonly=on,file="+c.FirmwarePath)
-		}
-		args = append(args, "-drive", "if=virtio,format=raw,file="+c.DiskPath)
-	} else {
+	if a.GOOS == "linux" {
 		args = append(args, "-kernel", c.KernelPath)
 		if c.DTBPath != "" {
 			args = append(args, "-dtb", c.DTBPath)
@@ -429,6 +451,15 @@ func (a Arch) BootArgs(c BootConfig) []string {
 		if c.FirmwarePath != "" {
 			args = append(args, "-bios", c.FirmwarePath)
 		}
+	} else {
+		if c.FirmwarePath != "" {
+			args = append(args, "-drive", "if=pflash,format=raw,readonly=on,file="+c.FirmwarePath)
+		}
+		disk := "if=virtio,format=raw,file=" + c.DiskPath
+		if a.GOOS == "openbsd" {
+			disk = "if=virtio,format=raw,readonly=on,file=" + c.DiskPath
+		}
+		args = append(args, "-drive", disk)
 	}
 	if a.Machine != "" {
 		args = append(args, "-machine", a.Machine)
@@ -461,7 +492,7 @@ func (a Arch) BootArgs(c BootConfig) []string {
 		args = append(args, "-qmp", "unix:"+c.QMPSock+",server=on,wait=off")
 	}
 	args = append(args, a.ExtraArgs...)
-	if a.GOOS == "freebsd" {
+	if a.GOOS != "linux" {
 		return args
 	}
 	// panic=-1 goes before the user's -append tokens so -append can override it.
