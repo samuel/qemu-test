@@ -21,6 +21,11 @@ var openbsdDevices = []DeviceNode{
 	{Name: "dev/zero", Major: 2, Minor: 12, Mode: 0o666},
 	{Name: "dev/random", Major: 45, Minor: 0, Mode: 0o644},
 	{Name: "dev/urandom", Major: 45, Minor: 0, Mode: 0o644},
+	// Raw partition c of sd1-sd4, where the init looks for the copy-out disk.
+	{Name: "dev/rsd1c", Major: 13, Minor: 1*16 + 2, Mode: 0o640},
+	{Name: "dev/rsd2c", Major: 13, Minor: 2*16 + 2, Mode: 0o640},
+	{Name: "dev/rsd3c", Major: 13, Minor: 3*16 + 2, Mode: 0o640},
+	{Name: "dev/rsd4c", Major: 13, Minor: 4*16 + 2, Mode: 0o640},
 }
 
 // OpenBSDImage is the content of an OpenBSD root image.

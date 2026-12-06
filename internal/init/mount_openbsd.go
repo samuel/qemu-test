@@ -23,17 +23,20 @@ func mountfs() error {
 // writableTops records the top-level directories with an mfs mounted on them.
 var writableTops = map[string]bool{}
 
-// makeDir creates the directory p and any missing parents. The root image is
-// read-only, so the first time a path under one of its top-level directories
-// is needed, an mfs is mounted on that directory, which the image carries
-// empty.
+// makeDir creates the writable directory p and any missing parents. The root
+// image is read-only, so the first time a path under one of its top-level
+// directories is needed, an mfs is mounted on that directory, which the image
+// carries empty. A directory holding image contents is never covered.
 func makeDir(p string) error {
-	if st, err := os.Stat(p); err == nil && st.IsDir() {
+	if st, err := os.Stat(p); err == nil && st.IsDir() && unix.Access(p, unix.W_OK) == nil {
 		return nil
 	}
 	top, _, _ := strings.Cut(strings.TrimPrefix(filepath.Clean(p), "/"), "/")
 	top = "/" + top
 	if top != "/" && !writableTops[top] {
+		if entries, err := os.ReadDir(top); err == nil && len(entries) != 0 {
+			return fmt.Errorf("%s is part of the read-only root", top)
+		}
 		if err := mountMFS(top); err != nil {
 			return err
 		}
@@ -53,27 +56,6 @@ func mountMFS(path string) error {
 	out, err := exec.Command("/sbin/mount_mfs", "-s", size, "swap", path).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("mfs on %s: %w: %s", path, err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// mountShares creates each share's directory empty: OpenBSD has no 9p client.
-func mountShares() error {
-	lines, err := readLines("test-shares.txt")
-	if err != nil {
-		return err
-	}
-	for _, line := range lines {
-		f := strings.Split(line, "\t")
-		if len(f) != 3 {
-			return fmt.Errorf("malformed test-shares.txt line %q", line)
-		}
-		path := f[1]
-		if err := makeDir(path); err != nil {
-			warn("share %s: mkdir: %v", path, err)
-			continue
-		}
-		warn("share %s not mounted (OpenBSD guests have no 9p); using an empty directory", path)
 	}
 	return nil
 }

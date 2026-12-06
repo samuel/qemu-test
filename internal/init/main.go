@@ -59,6 +59,8 @@ func main() {
 	}()
 
 	code, err := runBinary()
+	// Before the verdict, which tells the host the run is over.
+	copyOutShares()
 	if err != nil {
 		marker("[TESTS:FAIL] %s\n", err)
 	} else {

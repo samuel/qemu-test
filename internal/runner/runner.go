@@ -228,7 +228,10 @@ func Run(ctx context.Context, o Options) (int, error) {
 		UserSetCPU:   slices.Contains(o.QEMUArgs, "-cpu"),
 		ExtraCmdline: o.ExtraCmdline,
 	}
-	shareArgs := shareQEMUArgs(shares)
+	var shareArgs []string
+	if a.GOOS != "openbsd" { // OpenBSD has no 9p client; its shares are copies
+		shareArgs = shareQEMUArgs(shares)
+	}
 	switch a.GOOS {
 	case "freebsd":
 		var modArgs []string
@@ -237,7 +240,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 		}
 		shareArgs = append(shareArgs, modArgs...)
 	case "openbsd":
-		if bc.DiskPath, err = writeOpenBSDImage(tempPath, a, env, initBin, o, shares, config); err != nil {
+		if bc.DiskPath, bc.CopyOutPath, err = writeOpenBSDImage(tempPath, a, env, initBin, o, shares, config); err != nil {
 			return 0, err
 		}
 	default:
@@ -330,6 +333,14 @@ func Run(ctx context.Context, o Options) (int, error) {
 		return 0, err
 	}
 	stdout.flush()
+	if bc.CopyOutPath != "" {
+		// Even after a timeout: the done record shows the guest finished.
+		if done, err := copyOutShares(bc.CopyOutPath, shares); err != nil {
+			return 0, fmt.Errorf("copy out shares: %w", err)
+		} else if !done {
+			slog.Warn("guest did not copy out the writable shares; their changes are lost")
+		}
+	}
 	if waitErr != nil && !wd.killed.Load() {
 		// A context kill surfaces as a generic Wait error (qemu was SIGKILLed);
 		// report the cause instead.

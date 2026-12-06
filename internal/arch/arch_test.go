@@ -304,3 +304,19 @@ func TestBootArgsBigEndian(t *testing.T) {
 		})
 	}
 }
+
+// The copy-out disk follows the root image, so the guest sees it as sd1.
+func TestBootArgsOpenBSDCopyOut(t *testing.T) {
+	a, err := Lookup("openbsd", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := a.BootArgs(BootConfig{DiskPath: "/tmp/root.img", CopyOutPath: "/tmp/copyout.img"})
+	want := []string{
+		"-drive", "if=virtio,format=raw,readonly=on,file=/tmp/root.img",
+		"-drive", "if=virtio,format=raw,file=/tmp/copyout.img",
+	}
+	if !reflect.DeepEqual(got[:4], want) {
+		t.Fatalf("BootArgs starts %q, want %q", got[:4], want)
+	}
+}

@@ -458,6 +458,7 @@ type BootConfig struct {
 	FirmwarePath string // firmware blob (-bios on Linux, pflash on the BSDs); "" omits it
 	InitrdPath   string // Linux initramfs
 	DiskPath     string // FreeBSD boot disk (EFI system partition image) or OpenBSD root image
+	CopyOutPath  string // OpenBSD disk the guest writes the writable shares to; "" omits it
 	QMPSock      string
 	KVM          bool     // append -enable-kvm and use -cpu host
 	UserSetCPU   bool     // user passed -cpu via -qemu.arg; suppress the tool's -cpu
@@ -490,6 +491,9 @@ func (a Arch) BootArgs(c BootConfig) []string {
 			disk = "if=virtio,format=raw,readonly=on,file=" + c.DiskPath
 		}
 		args = append(args, "-drive", disk)
+		if c.CopyOutPath != "" {
+			args = append(args, "-drive", "if=virtio,format=raw,file="+c.CopyOutPath)
+		}
 	}
 	if a.Machine != "" {
 		args = append(args, "-machine", a.Machine)

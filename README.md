@@ -342,7 +342,8 @@ automatically; where 9p is built in, those requests are skipped. The default `ar
 `riscv64` bundles have **no 9p at all**. There, each share path still exists in the guest as an
 empty directory, so the binary runs, but `testdata/` is missing and written files are lost. The
 tool logs a warning per share. FreeBSD guests mount shares with `p9fs`, which the loader
-preloads. OpenBSD has no 9p client, so OpenBSD guests get the empty directories and warnings.
+preloads. OpenBSD has no 9p client, so OpenBSD guests get copies instead (see
+[OpenBSD guests](#openbsd-guests)).
 
 ### QEMU devices and raw arguments
 
@@ -482,6 +483,23 @@ through virtio as needed rather than held in memory. `init` mounts an mfs (memor
 on `/tmp` and on the top-level directory of the working directory and each share path, since
 the root is read-only.
 
+OpenBSD has no 9p client, so shares (the working directory, `-share`, and the directories
+`go test`'s coverage and profile flags write to) are **copies**. Each share's host directory
+is packed into the image as a tar and extracted at its guest path before the binary runs.
+After the binary exits, `init` writes the directories and the new or changed files of the
+writable shares to a second, sparse virtio disk, and the host extracts them into the host
+directories after qemu exits, confined to each share's directory. So `testdata/`,
+`-coverprofile`, and `-cwd rw` work, with these differences from a live share:
+
+- The guest's writes reach the host only after the binary exits, and the host's changes during
+  the run are not seen.
+- Files the guest deletes are not deleted on the host. Symlinks and special files are copied
+  in but not out.
+- A run that ends without the guest finishing its copy-out (a timeout, a kernel panic) changes
+  nothing on the host, and the tool warns.
+- Each share is copied on every run and held in guest RAM, so a large one is slow and needs
+  more `-mem` (the tool warns when the shares are a quarter of `-mem` or more).
+
 A panicking OpenBSD kernel does not always power off (it can hang syncing disks, or wait in the
 kernel debugger), so the tool watches the console: a few seconds after a `panic:` line, a `ddb`
 prompt, or a `root device:` prompt it stops qemu and reports the panic with the console tail.
@@ -489,9 +507,7 @@ prompt, or a `root device:` prompt it stops qemu and reports the panic with the 
 Limitations:
 
 - **No cgo**: the guest carries only `libc` and `libpthread`.
-- **No shares**: OpenBSD has no 9p client, so the working directory and `-share` paths exist
-  as empty, writable directories. `testdata/` is missing, and files written there (coverage
-  and profiles included) are lost.
+- **Shares are copies**, as described above.
 - **No `-module`, `-append`, or `-kernel`.**
 - `/tmp` and the share directories live in guest RAM, so they count against `-mem`.
 - A run takes about 13 s under TCG emulation (KVM is untested with OpenBSD guests). arm64 uses

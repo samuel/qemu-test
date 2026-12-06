@@ -14,16 +14,17 @@ import (
 	"samuelks.com/qemu-test/internal/builder"
 )
 
-// writeOpenBSDImage builds the OpenBSD root image in dir and returns its path.
-// It holds the kernel as /bsd, /etc/boot.conf, init as /sbin/init (the kernel
-// runs no other path), the binary as /tests, the config files, the bundle's
-// root tree (ld.so, libc, libpthread, and the static tools the init runs), and
-// the top-level directories of the share paths and the cwd, on which the init
-// mounts mfs, since the root is read-only. The image is read through
-// virtio-blk on demand, not loaded into guest memory.
-func writeOpenBSDImage(dir string, a arch.Arch, env boot.Env, initBin []byte, o Options, shares []Share, config map[string]string) (string, error) {
+// writeOpenBSDImage builds the OpenBSD root image in dir and returns its path,
+// plus the copy-out disk's path when a share is writable (see sharecopy.go).
+// The image holds the kernel as /bsd, /etc/boot.conf, init as /sbin/init (the
+// kernel runs no other path), the binary as /tests, the config files, the
+// bundle's root tree (ld.so, libc, libpthread, and the static tools the init
+// runs), a tar of each share, and the top-level directories of the share paths
+// and the cwd, on which the init mounts mfs, since the root is read-only. The
+// image is read through virtio-blk on demand, not loaded into guest memory.
+func writeOpenBSDImage(dir string, a arch.Arch, env boot.Env, initBin []byte, o Options, shares []Share, config map[string]string) (string, string, error) {
 	if err := checkLoaderArch(env.LoaderPath, a.GOARCH); err != nil {
-		return "", err
+		return "", "", err
 	}
 	guestDirs := make([]string, 0, len(shares)+1)
 	for _, sh := range shares {
@@ -45,10 +46,30 @@ func writeOpenBSDImage(dir string, a arch.Arch, env boot.Env, initBin []byte, o 
 	if env.RootPath != "" {
 		root, err := rootTreeFiles(env.RootPath)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		files = append(files, root...)
 	}
+
+	// The shares are copied into mfs, which lives in guest memory.
+	var shareBytes int64
+	var outDisk string
+	for i, sh := range shares {
+		tar := filepath.Join(dir, shareTag(i)+".tar")
+		n, err := packShare(sh.HostPath, tar)
+		if err != nil {
+			return "", "", err
+		}
+		shareBytes += n
+		files = append(files, builder.ImageFile{Name: shareTarDir + "/" + shareTag(i) + ".tar", Src: tar, Mode: 0o444})
+		if !sh.ReadOnly && outDisk == "" {
+			outDisk = filepath.Join(dir, "copyout.img")
+			if err := createCopyOutDisk(outDisk); err != nil {
+				return "", "", err
+			}
+		}
+	}
+	warnGuestMemory("the shares (copied into guest memory)", shareBytes, o.Mem)
 
 	img := filepath.Join(dir, "root.img")
 	slog.Debug("Building root image")
@@ -59,9 +80,9 @@ func writeOpenBSDImage(dir string, a arch.Arch, env boot.Env, initBin []byte, o 
 		EFIBoot: a.EFIBoot,
 		ModTime: time.Now(),
 	}, dir); err != nil {
-		return "", fmt.Errorf("build root image: %w", err)
+		return "", "", fmt.Errorf("build root image: %w", err)
 	}
-	return img, nil
+	return img, outDisk, nil
 }
 
 // rootTreeFiles returns the regular files under dir as image files at the same
