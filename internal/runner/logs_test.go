@@ -53,6 +53,15 @@ func TestLogParserStripsControlPrefix(t *testing.T) {
 	}
 }
 
+// A record after an OpenBSD kernel message starts with the CR of its "\n\r".
+func TestLogParserIgnoresLeadingCR(t *testing.T) {
+	recs := parseAll(t, "ucom0 at uftdi0\n", "\r[TESTS:STDOUT] [QMP]{}\n")
+	want := [][2]string{{"", "ucom0 at uftdi0\n"}, {"STDOUT", "[QMP]{}\n"}}
+	if !reflect.DeepEqual(recs, want) {
+		t.Fatalf("recs = %q, want %q", recs, want)
+	}
+}
+
 // A marker split across two writes must still be recognized once completed.
 func TestLogParserHandlesSplitWrites(t *testing.T) {
 	recs := parseAll(t, "[TESTS:EX", "IT] 0\n")

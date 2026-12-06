@@ -48,14 +48,17 @@ func (l *logParser) flush() error {
 }
 
 // line dispatches one output line to fn, splitting off the optional
-// "[TESTS:KEY] " prefix as key (nil for ordinary output).
+// "[TESTS:KEY] " prefix as key (nil for ordinary output). Carriage returns
+// before the prefix are ignored: OpenBSD's kernel console ends its lines with
+// "\n\r", so the line after a kernel message starts with a CR.
 func (l *logParser) line(line []byte) error {
-	if !bytes.HasPrefix(line, []byte("[TESTS:")) {
+	rec := bytes.TrimLeft(line, "\r")
+	if !bytes.HasPrefix(rec, []byte("[TESTS:")) {
 		return l.fn(nil, line)
 	}
-	ix := bytes.IndexByte(line, ']')
+	ix := bytes.IndexByte(rec, ']')
 	if ix == -1 {
 		return l.fn(nil, line)
 	}
-	return l.fn(line[7:ix], bytes.TrimPrefix(line[ix+1:], []byte(" ")))
+	return l.fn(rec[7:ix], bytes.TrimPrefix(rec[ix+1:], []byte(" ")))
 }
