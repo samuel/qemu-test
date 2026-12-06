@@ -475,7 +475,9 @@ guest's root (it must hold `usr/libexec/ld.so`).
 
 The tool builds one image per run, in a fraction of a second: a read-only ISO 9660 root holding
 the kernel, `init` (as `/sbin/init`), the binary, its `test-*.txt` files, the bundle's `root/`
-files, and the device nodes in `/dev` (OpenBSD has no devfs), with an MBR and an OpenBSD
+files, and the device nodes in `/dev` (OpenBSD has no devfs; besides the basic ones they include
+`/dev/ptm` with 16 ptys, the com ports `tty00`-`tty07`/`cua00`-`cua07`, and the USB serial ports
+`ttyU0`-`ttyU3`/`cuaU0`-`cuaU3`), with an MBR and an OpenBSD
 disklabel in its first sectors and an EFI system partition carrying the loader. qemu boots edk2
 firmware (attached as a read-only `pflash` drive), which runs the loader from the image; the
 loader reads `/etc/boot.conf` and `/bsd`, and the kernel mounts the image as its root, read

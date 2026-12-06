@@ -14,7 +14,7 @@ import (
 // openbsdDevices are the device nodes the root image carries, since OpenBSD has
 // no devfs. The Go runtime opens /dev/null before main when the kernel starts
 // init without fds 0-2. Numbers are from MAKEDEV, the same on amd64 and arm64.
-var openbsdDevices = []DeviceNode{
+var openbsdDevices = slices.Concat([]DeviceNode{
 	{Name: "dev/console", Major: 0, Minor: 0, Mode: 0o600},
 	{Name: "dev/tty", Major: 1, Minor: 0, Mode: 0o666},
 	{Name: "dev/null", Major: 2, Minor: 2, Mode: 0o666},
@@ -26,6 +26,34 @@ var openbsdDevices = []DeviceNode{
 	{Name: "dev/rsd2c", Major: 13, Minor: 2*16 + 2, Mode: 0o640},
 	{Name: "dev/rsd3c", Major: 13, Minor: 3*16 + 2, Mode: 0o640},
 	{Name: "dev/rsd4c", Major: 13, Minor: 4*16 + 2, Mode: 0o640},
+	// The pty multiplexer. PTMGET opens the pty pair it hands out by name, so
+	// the ttyp/ptyp nodes below are the ptys a test can get.
+	{Name: "dev/ptm", Major: 81, Minor: 0, Mode: 0o666},
+}, ttyNodes())
+
+// ttyNodes returns 16 ptys (ttyp0-ttypf and their ptyp masters), the com
+// ports tty00-tty07 with their cua00-cua07 dial-out nodes, and the USB serial
+// ports ttyU0-ttyU3 with cuaU0-cuaU3. A dial-out node's minor is the port's
+// plus 128. On amd64, units 0-3 are the standard COM ports, so the ports of
+// an ACPI-described UART or a PCI card (puc) start at com4.
+func ttyNodes() []DeviceNode {
+	var nodes []DeviceNode
+	for n := range uint32(16) {
+		nodes = append(nodes,
+			DeviceNode{Name: fmt.Sprintf("dev/ttyp%x", n), Major: 5, Minor: n, Mode: 0o666},
+			DeviceNode{Name: fmt.Sprintf("dev/ptyp%x", n), Major: 6, Minor: n, Mode: 0o666})
+	}
+	for n := range uint32(8) {
+		nodes = append(nodes,
+			DeviceNode{Name: fmt.Sprintf("dev/tty%02x", n), Major: 8, Minor: n, Mode: 0o660},
+			DeviceNode{Name: fmt.Sprintf("dev/cua%02x", n), Major: 8, Minor: n + 128, Mode: 0o660})
+	}
+	for n := range uint32(4) {
+		nodes = append(nodes,
+			DeviceNode{Name: fmt.Sprintf("dev/ttyU%d", n), Major: 66, Minor: n, Mode: 0o660},
+			DeviceNode{Name: fmt.Sprintf("dev/cuaU%d", n), Major: 66, Minor: n + 128, Mode: 0o660})
+	}
+	return nodes
 }
 
 // OpenBSDImage is the content of an OpenBSD root image.
