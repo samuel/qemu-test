@@ -142,8 +142,11 @@ func resolveBundle(ctx context.Context, a arch.Arch, src string, refresh bool, w
 // bundleEnv resolves the kernel/modules/dtb paths inside an extracted bundle,
 // defaulting to the layout convention and honoring any arch overrides.
 func bundleEnv(a arch.Arch, dir string) (Env, error) {
-	if a.GOOS == "freebsd" {
+	switch a.GOOS {
+	case "freebsd":
 		return freebsdBundleEnv(dir)
+	case "openbsd":
+		return openbsdBundleEnv(dir)
 	}
 	kernelRel := a.BundleKernelPath
 	if kernelRel == "" {
@@ -181,6 +184,23 @@ func freebsdBundleEnv(dir string) (Env, error) {
 	}
 	if md := filepath.Join(dir, "modules"); isModuleTree(md) {
 		env.ModulesPath = md
+	}
+	return env, nil
+}
+
+// openbsdBundleEnv resolves an OpenBSD bundle: the kernel bsd, the EFI loader
+// loader.efi, and the root/ tree copied into the root image, which must carry
+// the dynamic loader.
+func openbsdBundleEnv(dir string) (Env, error) {
+	env := Env{
+		KernelPath: filepath.Join(dir, "bsd"),
+		LoaderPath: filepath.Join(dir, "loader.efi"),
+		RootPath:   filepath.Join(dir, "root"),
+	}
+	for _, p := range []string{env.KernelPath, env.LoaderPath, filepath.Join(env.RootPath, "usr", "libexec", "ld.so")} {
+		if _, err := os.Stat(p); err != nil {
+			return Env{}, fmt.Errorf("OpenBSD bundle: %w", err)
+		}
 	}
 	return env, nil
 }

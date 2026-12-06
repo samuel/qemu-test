@@ -60,9 +60,11 @@ Usage:
 
 The config is a JSON object with one key "sources" whose value is an array of
 sources. A source is located by a "url", by a "debian" block, which resolves
-the current version of a package from a Debian Packages index, or by a
-"freebsd" block, which resolves a pkgbase package from the newest FreeBSD
-release. A plain source
+the current version of a package from a Debian Packages index, by a "freebsd"
+block, which resolves a pkgbase package from the newest FreeBSD release, or by
+an "openbsd" block, which resolves a file of the newest OpenBSD release ("{v}"
+in its name is the version without the dot) and checks it against the
+release's SHA256 list. A plain source
 downloads one file to its "dst"; an archive source (cpio, tar, or .deb, under
 gzip/xz/zstd) selects files via "files" (glob -> dst). Globs use doublestar semantics: "*"
 matches within a path segment, "**" any depth. A dst ending in "/" is a

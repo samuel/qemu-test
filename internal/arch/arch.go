@@ -357,28 +357,58 @@ var freebsdArches = map[string]Arch{
 	},
 }
 
+// openbsdBundleConfig is the default OpenBSD boot bundle for a platform, from
+// the newest release: the multiprocessor kernel, the EFI boot loader, and from
+// the base set the dynamic loader, the libraries a CGO_ENABLED=0 binary links,
+// and the static tools the init runs, under root/ at their image paths.
+func openbsdBundleConfig(platform, efiBoot string) *bundler.Config {
+	ref := func(file string) *bundler.OpenBSDSetRef {
+		return &bundler.OpenBSDSetRef{Mirror: "https://cdn.openbsd.org/pub/OpenBSD", Arch: platform, File: file}
+	}
+	return &bundler.Config{
+		Sources: []bundler.Source{
+			{OpenBSD: ref("bsd.mp"), Dst: "bsd"},
+			{OpenBSD: ref(efiBoot), Dst: "loader.efi"},
+			{
+				OpenBSD: ref("base{v}.tgz"),
+				Archive: true,
+				Files: map[string]string{
+					"./usr/libexec/ld.so":       "root/",
+					"./usr/lib/libc.so.*":       "root/",
+					"./usr/lib/libpthread.so.*": "root/",
+					"./sbin/mount_mfs":          "root/",
+					"./sbin/ifconfig":           "root/",
+					"./sbin/sysctl":             "root/",
+				},
+			},
+		},
+	}
+}
+
 // openbsdArches is the registry of OpenBSD guests keyed by GOARCH. edk2 runs
 // OpenBSD's efiboot from the root image, which boots the kernel; Console is the
 // loader's serial console, empty on arm64, where the loader takes it from ACPI
 // SPCR.
 var openbsdArches = map[string]Arch{
 	"amd64": {
-		GOOS:       "openbsd",
-		GOARCH:     "amd64",
-		QEMUBinary: "qemu-system-x86_64",
-		Machine:    "q35",
-		Console:    "com0",
-		Firmware:   "edk2-x86_64-code.fd",
-		EFIBoot:    "BOOTX64.EFI",
+		GOOS:         "openbsd",
+		GOARCH:       "amd64",
+		QEMUBinary:   "qemu-system-x86_64",
+		Machine:      "q35",
+		Console:      "com0",
+		Firmware:     "edk2-x86_64-code.fd",
+		EFIBoot:      "BOOTX64.EFI",
+		BundleConfig: openbsdBundleConfig("amd64", "BOOTX64.EFI"),
 	},
 	"arm64": {
-		GOOS:       "openbsd",
-		GOARCH:     "arm64",
-		QEMUBinary: "qemu-system-aarch64",
-		Machine:    "virt",
-		CPU:        "max,sve=off,sme=off", // the OpenBSD kernel faults on SVE and SME
-		Firmware:   "edk2-aarch64-code.fd",
-		EFIBoot:    "BOOTAA64.EFI",
+		GOOS:         "openbsd",
+		GOARCH:       "arm64",
+		QEMUBinary:   "qemu-system-aarch64",
+		Machine:      "virt",
+		CPU:          "max,sve=off,sme=off", // the OpenBSD kernel faults on SVE and SME
+		Firmware:     "edk2-aarch64-code.fd",
+		EFIBoot:      "BOOTAA64.EFI",
+		BundleConfig: openbsdBundleConfig("arm64", "BOOTAA64.EFI"),
 	},
 }
 

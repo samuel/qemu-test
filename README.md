@@ -518,6 +518,8 @@ a selection mode.
 - `"debian"`: a Debian package resolved from a repository's package index (see below).
 - `"freebsd"`: a FreeBSD pkgbase package resolved from the newest release's package index (see
   below).
+- `"openbsd"`: a file of the newest OpenBSD release, checked against the release's `SHA256`
+  list (see below).
 
 **Selection mode**, one of:
 
@@ -591,6 +593,41 @@ and the index are cached; `-refresh` picks up a new release or patch level. The 
 
 A FreeBSD bundle (default or `-bundle`) holds `loader.efi`, `kernel`, and optionally `modules/`
 (the `.ko` files and `linker.hints`).
+
+### OpenBSD release files
+
+An `openbsd` block names a file of an OpenBSD release (`mirror`, the tree holding the release
+directories; `arch`, the platform; and `file`, in which `{v}` is the version without its dot, so
+`base{v}.tgz` is `base80.tgz` for 8.0). The bundler lists the mirror for `N.N` release
+directories and takes the newest whose `<arch>/SHA256` list exists (a release directory appears
+before its files do), downloads the file, and checks it against that list. The listing and the
+list are cached; `-refresh` picks up a new release. These bundles are the default for OpenBSD
+guests, which are still in progress. The `amd64` one is:
+
+```json
+{
+  "sources": [
+    {"openbsd": {"mirror": "https://cdn.openbsd.org/pub/OpenBSD", "arch": "amd64", "file": "bsd.mp"}, "dst": "bsd"},
+    {"openbsd": {"mirror": "https://cdn.openbsd.org/pub/OpenBSD", "arch": "amd64", "file": "BOOTX64.EFI"}, "dst": "loader.efi"},
+    {
+      "openbsd": {"mirror": "https://cdn.openbsd.org/pub/OpenBSD", "arch": "amd64", "file": "base{v}.tgz"},
+      "archive": true,
+      "files": {
+        "./usr/libexec/ld.so": "root/",
+        "./usr/lib/libc.so.*": "root/",
+        "./usr/lib/libpthread.so.*": "root/",
+        "./sbin/mount_mfs": "root/",
+        "./sbin/ifconfig": "root/",
+        "./sbin/sysctl": "root/"
+      }
+    }
+  ]
+}
+```
+
+The leading `./` keep-anchor keeps each file's full path under `root/`. An OpenBSD bundle holds
+`bsd`, `loader.efi`, and `root/`, the files copied into the guest's root image, which must
+include `usr/libexec/ld.so`.
 
 ### Selection semantics
 

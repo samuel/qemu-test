@@ -84,14 +84,15 @@ func TestBootArgsFreeBSD(t *testing.T) {
 	}
 }
 
-// Every OpenBSD target needs a firmware image and an EFI boot file name.
+// Every OpenBSD target needs a firmware image, an EFI boot file name, and a
+// default bundle to boot with no flags.
 func TestOpenBSDDefaults(t *testing.T) {
 	for _, goarch := range Names("openbsd") {
 		a, err := Lookup("openbsd", goarch)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a.Firmware == "" || a.EFIBoot == "" {
+		if a.Firmware == "" || a.EFIBoot == "" || a.BundleConfig == nil {
 			t.Errorf("openbsd/%s is missing a default: %+v", goarch, a)
 		}
 	}

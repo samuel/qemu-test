@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Index of /pub/OpenBSD/</title>
+<style><!--
+body {
+    background-color: white; 
+    color: black; 
+    font-family: sans-serif;
+    font-variant-emoji: text;
+}
+table {
+    border-collapse: collapse; 
+    border: 1px solid;
+}
+tr.sort th {
+    border-bottom: 1px solid; 
+    font-weight: normal;
+    text-decoration: underline;
+    cursor: pointer;
+}
+tr.sort th.sorted { font-weight: bold; }
+tr.sort th::after { content: "\a0\2195"; }
+tr.dir td:nth-child(2n+1) { 
+    font-weight: bold; 
+}
+td, th { padding: 2pt 2em; }
+td:first-child, th:first-child { padding-left: 5pt; }
+td:last-child, th:last-child { padding-right: 5pt; }
+td:nth-child(n+2) { text-align: end; }
+thead { text-align: left; }
+@media (prefers-color-scheme: dark) {
+    body { 
+	background-color: #1E1F21; 
+	color: #EEEFF1; 
+    }
+    a { color: #BAD7FF; }
+}
+--></style>
+</head>
+<body>
+<h1>Index of /pub/OpenBSD/</h1>
+<table><thead>
+<tr class="sort"><th class="sorted">Name</th>
+    <th>Date</th><th>Size</th></tr>
+</thead><tbody>
+<tr class="dir"><td><a href="../">../</a></td>
+    <td data-o="1744596188">13-Apr-2025 20:03</td><td>-</td></tr>
+<tr class="dir"><td><a href="7.7/">7.7/</a></td>
+    <td data-o="1760289225">12-Oct-2025 11:13</td><td>-</td></tr>
+<tr class="dir"><td><a href="7.8/">7.8/</a></td>
+    <td data-o="1760623204">16-Oct-2025 08:00</td><td>-</td></tr>
+<tr class="dir"><td><a href="7.9/">7.9/</a></td>
+    <td data-o="1779112477">18-May-2026 07:54</td><td>-</td></tr>
+<tr class="dir"><td><a href="8.0/">8.0/</a></td>
+    <td data-o="1792167477">16-Oct-2026 10:17</td><td>-</td></tr>
+<tr class="dir"><td><a href="Changelogs/">Changelogs/</a></td>
+    <td data-o="1796491578">05-Dec-2026 11:26</td><td>-</td></tr>
+<tr class="dir"><td><a href="LibreSSL/">LibreSSL/</a></td>
+    <td data-o="1794398551">11-Nov-2026 06:02</td><td>-</td></tr>
+<tr class="dir"><td><a href="OpenBGPD/">OpenBGPD/</a></td>
+    <td data-o="1790754893">30-Sep-2026 01:54</td><td>-</td></tr>
+<tr class="dir"><td><a href="OpenIKED/">OpenIKED/</a></td>
+    <td data-o="1744305059">10-Apr-2025 11:10</td><td>-</td></tr>
+<tr class="dir"><td><a href="OpenNTPD/">OpenNTPD/</a></td>
+    <td data-o="1782965546">01-Jul-2026 22:12</td><td>-</td></tr>
+<tr class="dir"><td><a href="OpenSSH/">OpenSSH/</a></td>
+    <td data-o="1793868757">05-Nov-2026 02:52</td><td>-</td></tr>
+<tr class="dir"><td><a href="dbupdates/">dbupdates/</a></td>
+    <td data-o="1794491134">12-Nov-2026 07:45</td><td>-</td></tr>
+<tr><td><a href="ftplist">ftplist</a></td>
+    <td data-o="1796491665">05-Dec-2026 11:27</td><td title="3822">3.7K</td></tr>
+<tr class="dir"><td><a href="patches/">patches/</a></td>
+    <td data-o="1791236898">05-Oct-2026 15:48</td><td>-</td></tr>
+<tr><td><a href="robots.txt">robots.txt</a></td>
+    <td data-o="1744596122">13-Apr-2025 20:02</td><td title="37">37B</td></tr>
+<tr class="dir"><td><a href="rpki-client/">rpki-client/</a></td>
+    <td data-o="1787510094">23-Aug-2026 12:34</td><td>-</td></tr>
+<tr class="dir"><td><a href="signify/">signify/</a></td>
+    <td data-o="1784239644">16-Jul-2026 16:07</td><td>-</td></tr>
+<tr class="dir"><td><a href="snapshots/">snapshots/</a></td>
+    <td data-o="1785180611">27-Jul-2026 13:30</td><td>-</td></tr>
+<tr class="dir"><td><a href="songs/">songs/</a></td>
+    <td data-o="1792180035">16-Oct-2026 13:47</td><td>-</td></tr>
+<tr class="dir"><td><a href="syspatch/">syspatch/</a></td>
+    <td data-o="1792438475">19-Oct-2026 13:34</td><td>-</td></tr>
+<tr><td><a href="timestamp">timestamp</a></td>
+    <td data-o="1796492221">05-Dec-2026 11:37</td><td title="11">11B</td></tr>
+</tbody></table>
+<script>
+const cellVal = (e) => e.getAttribute('title') || e.getAttribute('data-o') || 
+    e.innerText || e.textContent;
+const rowValue = (tr, idx) => cellVal(tr.children[idx]);
+const compare = (idx, asc) => (a, b) => ((v1, v2) => 
+    v1 !== '' && v2 !== '' && !isNaN(v1) && !isNaN(v2) ? v1 - v2 : v1.toString().localeCompare(v2)
+    )(rowValue(asc ? a : b, idx), rowValue(asc ? b : a, idx));
+
+// set up the listener
+document.querySelectorAll('tr.sort th').forEach(th => th.addEventListener('click', (() => {
+    const table = th.closest('table');
+    // make the sorted column bold
+    table.querySelectorAll('tr.sort th').forEach(th2 => 
+    	th2.className = th2 == th ? 'sorted' : 'unsorted');
+    const body = table.querySelector('tbody');
+    Array.from(body.querySelectorAll('tr'))
+        .sort(compare(Array.from(th.parentNode.children).indexOf(th), this.asc = !this.asc))
+        .forEach(tr => body.appendChild(tr) );
+})))
+
+</script>
+</body>
+</html>

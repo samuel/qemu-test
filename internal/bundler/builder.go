@@ -40,7 +40,7 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 	}
 	// Only a config that fetches over the network needs a cache dir.
 	needCache := slices.ContainsFunc(cfg.Sources, func(s Source) bool {
-		return cache.IsHTTPURL(s.URL) || s.Debian != nil || s.FreeBSD != nil
+		return cache.IsHTTPURL(s.URL) || s.Debian != nil || s.FreeBSD != nil || s.OpenBSD != nil
 	})
 	switch {
 	case cacheDir != "":
@@ -57,15 +57,18 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 	client := http.DefaultClient
 	out := make(map[string]entry)
 	for _, src := range cfg.Sources {
-		// A Debian or FreeBSD source has no fixed URL; resolve it against the
-		// repo index first.
-		var resolved string
+		// A Debian, FreeBSD, or OpenBSD source has no fixed URL; resolve it
+		// against the repo index first. An OpenBSD release also lists each
+		// file's digest.
+		var resolved, wantSHA string
 		var err error
 		switch {
 		case src.Debian != nil:
 			resolved, err = resolveDebianURL(ctx, client, src.Debian, cacheDir, refresh)
 		case src.FreeBSD != nil:
 			resolved, err = resolveFreeBSDPkgURL(ctx, client, src.FreeBSD, cacheDir, refresh)
+		case src.OpenBSD != nil:
+			resolved, wantSHA, err = resolveOpenBSDSet(ctx, client, src.OpenBSD, cacheDir, refresh)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", src.label(), err)
@@ -76,6 +79,15 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 		local, err := fetchSource(ctx, client, src.URL, cacheDir, refresh)
 		if err != nil {
 			return err
+		}
+		if wantSHA != "" {
+			if err := checkSHA256(local, wantSHA); err != nil {
+				if cache.IsHTTPURL(src.URL) {
+					// Drop the bad cached copy so the next run downloads it again.
+					_ = os.Remove(local) //nolint:errcheck // best-effort; the mismatch is the error to report
+				}
+				return fmt.Errorf("%s: %w", src.URL, err)
+			}
 		}
 		if src.Archive {
 			err = addArchive(src, local, out)

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"samuelks.com/qemu-test/internal/arch"
@@ -203,6 +204,38 @@ func TestBundleEnvFreeBSD(t *testing.T) {
 		LoaderPath:  filepath.Join(dir, "loader.efi"),
 		KernelPath:  filepath.Join(dir, "kernel"),
 		ModulesPath: filepath.Join(dir, "modules"),
+	}
+	if env != want {
+		t.Fatalf("bundleEnv = %+v, want %+v", env, want)
+	}
+}
+
+func TestBundleEnvOpenBSD(t *testing.T) {
+	dir := t.TempDir()
+	a := arch.Arch{GOOS: "openbsd", GOARCH: "amd64"}
+	write := func(name string) {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("bsd")
+	write("loader.efi")
+	if _, err := bundleEnv(a, dir); err == nil || !strings.Contains(err.Error(), "ld.so") {
+		t.Fatalf("bundleEnv(bundle without ld.so) error = %v, want one naming ld.so", err)
+	}
+	write("root/usr/libexec/ld.so")
+	env, err := bundleEnv(a, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Env{
+		KernelPath: filepath.Join(dir, "bsd"),
+		LoaderPath: filepath.Join(dir, "loader.efi"),
+		RootPath:   filepath.Join(dir, "root"),
 	}
 	if env != want {
 		t.Fatalf("bundleEnv = %+v, want %+v", env, want)
