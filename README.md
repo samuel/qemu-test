@@ -1,13 +1,14 @@
 # qemu-test
 
-Run Go tests (or any static Linux or FreeBSD executable) inside a freshly booted QEMU virtual
+Run Go tests (or any Linux, FreeBSD, or OpenBSD executable built without cgo) inside a freshly booted QEMU virtual
 machine instead of on the host.
 
 `qemu-test` is an **exec wrapper** for `go test`: `go test` builds each package's test binary
 and hands it to `qemu-test`, which packs it together with a tiny PID-1 `init` into an initramfs,
 boots the matching qemu system emulator with a Linux kernel, runs the binary as init's child,
 streams its output back over the serial console, and exits with its exit code. `GOOS=freebsd`
-binaries boot a FreeBSD kernel instead (see [FreeBSD guests](#freebsd-guests)). Everything
+and `GOOS=openbsd` binaries boot a FreeBSD or OpenBSD kernel instead (see
+[FreeBSD guests](#freebsd-guests) and [OpenBSD guests](#openbsd-guests)). Everything
 `go test` does (`./...`, `-run`, `-v`, `-json`, `-count`, `-tags`, `-cover`) keeps working,
 because `go test` is still the one doing it.
 
@@ -22,10 +23,11 @@ it.
   `qemu-system-x86_64` for an `amd64` guest (`brew install qemu`, `apt install qemu-system-x86`).
 - **Go 1.26+**: `go test` builds the test binaries, and the tool compiles the guest `init`.
 - Network access on the first run for each architecture, to download its kernel and modules
-  from Debian (or, for FreeBSD guests, the loader and kernel from pkg.freebsd.org). They are
-  cached afterwards (see [Kernels, bundles & modules](#kernels-bundles--modules)). No separate
+  from Debian (or, for FreeBSD guests, the loader and kernel from pkg.freebsd.org; for OpenBSD
+  guests, the kernel, loader, and base set from cdn.openbsd.org, a 380–530 MB download). They
+  are cached afterwards (see [Kernels, bundles & modules](#kernels-bundles--modules)). No separate
   kernel is needed.
-- For FreeBSD guests, qemu's edk2 firmware image for the arch (`edk2-x86_64-code.fd` or
+- For FreeBSD and OpenBSD guests, qemu's edk2 firmware image for the arch (`edk2-x86_64-code.fd` or
   `edk2-aarch64-code.fd`), which Homebrew and qemu's own install put in qemu's data directory.
 
 ## Install
@@ -69,8 +71,8 @@ GOOS=linux GOARCH=arm64 go test -exec "qemu-test -module xhci_pci -qemu.device q
 `go test` runs the `-exec` program from each package's directory, so name it by absolute path
 (`-exec "$PWD/qemu-test"`) unless it is on `PATH`.
 
-**2. Through the `test` wrapper**, which sets `GOOS` (from `-os`: `linux` or `freebsd`, default
-`$GOOS` when it is one of those, else `linux`), `GOARCH` (from `-arch`, default `$GOARCH` or the
+**2. Through the `test` wrapper**, which sets `GOOS` (from `-os`: `linux`, `freebsd`, or `openbsd`,
+default `$GOOS` when it is one of those, else `linux`), `GOARCH` (from `-arch`, default `$GOARCH` or the
 host's), and `CGO_ENABLED=0`, then runs `go test -exec`:
 
 ```
@@ -102,7 +104,8 @@ Runs started this way take their VM flags from the `QEMU_TEST_FLAGS` environment
 QEMU_TEST_FLAGS='-mem 2G -module xhci_pci' GOOS=linux GOARCH=arm64 go test ./...
 ```
 
-Underneath all three is the direct form, which runs any static Linux or FreeBSD executable:
+Underneath all three is the direct form, which runs any Linux, FreeBSD, or OpenBSD executable
+built without cgo:
 
 ```
 qemu-test [flags] <binary> [args...]
@@ -115,8 +118,11 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 - The **guest OS and architecture are read from the binary's ELF header**; the direct form has
   no OS or arch flag.
 - **Flags** go before the binary; everything after it is the binary's argv, verbatim.
-- The binary must be **statically linked**: the guest has no dynamic loader or libraries. Build
-  with `GOOS=linux` (or `GOOS=freebsd`) and `CGO_ENABLED=0`. Cross-compiling disables cgo by default and the `test`
+- The binary must be built with `CGO_ENABLED=0`. Linux and FreeBSD binaries are then static,
+  which they must be, since those guests have no dynamic loader or libraries. OpenBSD binaries
+  are always dynamic and link only `libc` and `libpthread`, which the guest carries; one that
+  needs another library (a cgo build) is rejected. Build with `GOOS=linux`, `freebsd`, or
+  `openbsd`. Cross-compiling disables cgo by default and the `test`
   wrapper sets both, so `CGO_ENABLED=0` only needs spelling out when building on a Linux host
   for its own architecture.
 - One VM boots per test binary, i.e. per package. `go test` runs packages in parallel (`-p`),
@@ -145,7 +151,8 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-qemu.arg <arg>` | | Pass a raw argument to qemu; repeatable |
 
 The `test` wrapper accepts the same flags plus `-os <goos>` and `-arch <goarch>`. `-append` and
-`-kernel` apply only to Linux guests and are rejected for FreeBSD.
+`-kernel` apply only to Linux guests and are rejected for FreeBSD and OpenBSD. `-module` is
+rejected for OpenBSD, which has no loadable kernel modules.
 
 ## Kernels, bundles & modules
 
@@ -335,7 +342,7 @@ automatically; where 9p is built in, those requests are skipped. The default `ar
 `riscv64` bundles have **no 9p at all**. There, each share path still exists in the guest as an
 empty directory, so the binary runs, but `testdata/` is missing and written files are lost. The
 tool logs a warning per share. FreeBSD guests mount shares with `p9fs`, which the loader
-preloads.
+preloads. OpenBSD has no 9p client, so OpenBSD guests get the empty directories and warnings.
 
 ### QEMU devices and raw arguments
 
@@ -362,8 +369,8 @@ the tool reports a boot/init failure, distinct from an ordinary test failure, an
 **tail of the console output** so the cause is visible without re-running.
 
 - `-v` shows kernel/boot console output and the resolved KVM mode.
-- `-keep` retains the temp dir (the initramfs, or a FreeBSD guest's `root.iso` and `esp.img`,
-  plus `qmp.sock`) and logs the exact qemu command line.
+- `-keep` retains the temp dir (the initramfs, a FreeBSD guest's `root.iso` and `esp.img`, or
+  an OpenBSD guest's `root.img`, plus `qmp.sock`) and logs the exact qemu command line.
 - `-append` adds kernel command-line tokens, e.g. `loglevel=7`.
 
 The tool logs to stderr, and `go test` hides a passing test binary's stderr unless given its
@@ -379,7 +386,8 @@ qemu-test test -append "loglevel=7" -v -- -v ./mypkg
 The guest architecture is the binary's: build for a `GOARCH` (via `GOARCH=` or the `test`
 wrapper's `-arch`) and the tool picks the matching qemu binary. Every Linux arch has a default
 bundle (kernel plus modules) built from Debian packages on first run, so it boots with no flags.
-FreeBSD guests (`amd64`, `arm64`) are covered in [FreeBSD guests](#freebsd-guests).
+FreeBSD and OpenBSD guests (`amd64`, `arm64`) are covered in [FreeBSD guests](#freebsd-guests)
+and [OpenBSD guests](#openbsd-guests).
 `-kernel`/`-bundle` override the default for any arch.
 
 | Arch | QEMU binary | Notes |
@@ -445,6 +453,50 @@ Limitations:
   tool warns when it is a quarter of `-mem` or more. arm64 edk2 needs at least 128 MB.
 - Booting takes about 10–15 s under TCG emulation (KVM is untested with FreeBSD guests).
 
+## OpenBSD guests
+
+A binary built with `GOOS=openbsd` runs on an OpenBSD kernel, on `amd64` and `arm64`:
+
+```sh
+qemu-test test -os openbsd ./internal/guesttests
+qemu-test test -os openbsd -arch arm64 ./internal/guesttests
+GOOS=openbsd GOARCH=arm64 go test -exec "$PWD/qemu-test" ./internal/guesttests
+```
+
+The default bundle comes from the newest OpenBSD release on cdn.openbsd.org (not a pinned
+version; `-refresh` picks up a new release): the multiprocessor kernel `bsd.mp`, the EFI boot
+loader, and, from the base set, the dynamic loader `ld.so`, `libc`, `libpthread`, and the tools
+the guest `init` runs (`mount_mfs`, `ifconfig`, `sysctl`). Each file is checked against the
+release's `SHA256` list. The first run downloads the whole base set (530 MB on amd64, 384 MB on
+arm64), so it takes about 30 s longer; the built bundle is cached. `-bundle` accepts an OpenBSD
+bundle: a directory or tarball with `bsd`, `loader.efi`, and `root/`, the files copied into the
+guest's root (it must hold `usr/libexec/ld.so`).
+
+The tool builds one image per run, in a fraction of a second: a read-only ISO 9660 root holding
+the kernel, `init` (as `/sbin/init`), the binary, its `test-*.txt` files, the bundle's `root/`
+files, and the device nodes in `/dev` (OpenBSD has no devfs), with an MBR and an OpenBSD
+disklabel in its first sectors and an EFI system partition carrying the loader. qemu boots edk2
+firmware (attached as a read-only `pflash` drive), which runs the loader from the image; the
+loader reads `/etc/boot.conf` and `/bsd`, and the kernel mounts the image as its root, read
+through virtio as needed rather than held in memory. `init` mounts an mfs (memory filesystem)
+on `/tmp` and on the top-level directory of the working directory and each share path, since
+the root is read-only.
+
+A panicking OpenBSD kernel does not always power off (it can hang syncing disks, or wait in the
+kernel debugger), so the tool watches the console: a few seconds after a `panic:` line, a `ddb`
+prompt, or a `root device:` prompt it stops qemu and reports the panic with the console tail.
+
+Limitations:
+
+- **No cgo**: the guest carries only `libc` and `libpthread`.
+- **No shares**: OpenBSD has no 9p client, so the working directory and `-share` paths exist
+  as empty, writable directories. `testdata/` is missing, and files written there (coverage
+  and profiles included) are lost.
+- **No `-module`, `-append`, or `-kernel`.**
+- `/tmp` and the share directories live in guest RAM, so they count against `-mem`.
+- A run takes about 13 s under TCG emulation (KVM is untested with OpenBSD guests). arm64 uses
+  `-cpu max,sve=off,sme=off`, since the kernel faults on SVE and SME.
+
 ## How it works
 
 1. **Detect** the guest OS and architecture from the binary's ELF header, and **build** the
@@ -464,7 +516,9 @@ Limitations:
    reaps it and any orphaned grandchildren as PID 1, reports its exit code, and always powers
    the VM off.
    A FreeBSD guest differs in steps 2–4: init and the binary go into an ISO root image booted
-   through edk2 and the FreeBSD loader (see [FreeBSD guests](#freebsd-guests)).
+   through edk2 and the FreeBSD loader (see [FreeBSD guests](#freebsd-guests)). An OpenBSD guest
+   boots a single image holding the root, the loader, and the libraries through edk2 (see
+   [OpenBSD guests](#openbsd-guests)).
 5. **Report**: the host writes the binary's stdout and stderr to its own, byte for byte, and
    exits with the binary's exit code.
 
@@ -500,6 +554,7 @@ go build -o qemu-test .
 ./qemu-test test -env GUESTTEST_FAIL=1 ./internal/guesttests    # -> FAIL, exit 1
 ./qemu-test test ./...                                          # this repo's own tests, in VMs
 ./qemu-test test -os freebsd ./internal/guesttests ./internal/init   # the same on FreeBSD
+./qemu-test test -os openbsd ./internal/guesttests ./internal/init   # and on OpenBSD
 ```
 
 The guest `init` is compiled from the source under `internal/init/`, which is embedded in the
@@ -602,7 +657,7 @@ directories; `arch`, the platform; and `file`, in which `{v}` is the version wit
 directories and takes the newest whose `<arch>/SHA256` list exists (a release directory appears
 before its files do), downloads the file, and checks it against that list. The listing and the
 list are cached; `-refresh` picks up a new release. These bundles are the default for OpenBSD
-guests, which are still in progress. The `amd64` one is:
+guests. The `amd64` one is:
 
 ```json
 {

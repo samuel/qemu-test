@@ -26,8 +26,8 @@ func (f *MultiStringFlag) Set(value string) error {
 // usage prints the help message for the default command.
 func usage(fs *flag.FlagSet) {
 	out := fs.Output()
-	_, _ = fmt.Fprint(out, `qemu-test runs a static Linux executable inside a freshly-booted QEMU VM and
-exits with its exit code. It is built to be the -exec program of go test.
+	_, _ = fmt.Fprint(out, `qemu-test runs a Linux, FreeBSD, or OpenBSD executable built without cgo inside a
+freshly-booted QEMU VM and exits with its exit code. It is built to be the -exec program of go test.
 
 Usage:
   qemu-test [flags] <binary> [args...]
@@ -53,6 +53,7 @@ Examples:
   GOOS=linux go test -exec "qemu-test -env KEY=value" -run TestFoo -v ./pkg
   GOOS=linux go test -exec qemu-test -coverprofile cover.out ./pkg
   qemu-test test -arch s390x ./...
+  qemu-test test -os openbsd -arch arm64 ./pkg
   qemu-test ./pkg.test -test.run TestFoo -test.v
   qemu-test -kernel https://example.com/vmlinuz -refresh ./pkg.test
   qemu-test -bundle ./boot -module xhci_pci ./pkg.test

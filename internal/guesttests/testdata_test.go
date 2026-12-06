@@ -13,10 +13,13 @@ func TestTestdata(t *testing.T) {
 	const want = "hello from the host\n"
 	got, err := os.ReadFile("testdata/hello.txt")
 	if err != nil {
-		switch runtime.GOARCH {
-		case "arm", "riscv64":
+		switch {
+		case runtime.GOARCH == "arm", runtime.GOARCH == "riscv64":
 			// Their default bundles carry no 9p driver, so the share is empty.
 			t.Skipf("working directory not shared on %s: %v", runtime.GOARCH, err)
+		case runtime.GOOS == "openbsd":
+			// OpenBSD has no 9p client, so the share is empty.
+			t.Skipf("working directory not shared on openbsd: %v", err)
 		}
 		t.Fatal(err)
 	}
