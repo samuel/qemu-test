@@ -2,7 +2,6 @@ package guesttests
 
 import (
 	"os"
-	"runtime"
 	"testing"
 )
 
@@ -14,11 +13,6 @@ func TestTestdata(t *testing.T) {
 	for _, name := range []string{"testdata/hello.txt", "testdata/link.txt"} {
 		got, err := os.ReadFile(name)
 		if err != nil {
-			switch runtime.GOARCH {
-			case "arm", "riscv64":
-				// Their default bundles carry no 9p driver, so the share is empty.
-				t.Skipf("working directory not shared on %s: %v", runtime.GOARCH, err)
-			}
 			t.Fatal(err)
 		}
 		if string(got) != want {

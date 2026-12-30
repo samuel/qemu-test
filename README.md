@@ -346,10 +346,10 @@ resolves in the guest's filesystem.
 
 Shares need 9p in the guest kernel. The default bundles build it as loadable modules, so any
 share adds `9p` and `9pnet_virtio` (and their dependencies) to the module load list
-automatically; where 9p is built in, those requests are skipped. The default `arm` and
-`riscv64` bundles have **no 9p at all**. There, each share path still exists in the guest as an
-empty directory, so the binary runs, but `testdata/` is missing and written files are lost. The
-tool logs a warning per share. FreeBSD guests mount shares with `p9fs`, which the loader
+automatically; where 9p is built in, those requests are skipped. With a kernel
+that has no 9p at all (possible with your own `-kernel` or `-bundle`), each share path still exists
+in the guest as an empty directory, so the binary runs, but `testdata/` is missing and written
+files are lost. The tool logs a warning per share. FreeBSD guests mount shares with `p9fs`, which the loader
 preloads. OpenBSD has no 9p client, so OpenBSD guests get copies instead (see
 [OpenBSD guests](#openbsd-guests)).
 
@@ -404,8 +404,8 @@ and [OpenBSD guests](#openbsd-guests).
 | `amd64` | `qemu-system-x86_64` | Debian trixie `linux-image` package: kernel + full module set |
 | `386` | `qemu-system-x86_64` | Reuses the amd64 bundle and its 64-bit kernel; the 32-bit binary runs via the kernel's IA32 emulation |
 | `arm64` | `qemu-system-aarch64` | Debian trixie `linux-image` package, as for amd64 |
-| `arm` | `qemu-system-arm` | Debian trixie netboot kernel + the modules in its initrd (the installer's reduced set: USB, but no 9p, so no shares) |
-| `riscv64` | `qemu-system-riscv64` | Debian trixie netboot kernel + initrd modules, as for arm (USB, but no 9p, so no shares) |
+| `arm` | `qemu-system-arm` | Debian trixie `linux-image` package (`armmp`): kernel + full module set |
+| `riscv64` | `qemu-system-riscv64` | Debian trixie `linux-image` package: kernel + full module set |
 | `ppc64` | `qemu-system-ppc64` | Big-endian POWER. debian-ports `linux-binary` + `linux-modules` packages: kernel + full module set |
 | `ppc64le` | `qemu-system-ppc64` | Little-endian POWER. Debian trixie `linux-image` package, as for amd64 |
 | `s390x` | `qemu-system-s390x` | Big-endian IBM Z. Debian trixie `linux-image` package. PCI devices attach via zPCI: qemu wraps a device added with `-qemu.device` automatically, so don't add an explicit `zpci` device |
@@ -414,8 +414,8 @@ and [OpenBSD guests](#openbsd-guests).
 `s390x` and `ppc64` are **big-endian**: the test binary is cross-compiled for that `GOARCH`, so
 the guest code runs big-endian, catching byte-order bugs a little-endian host can't.
 
-USB works on every arch with `-module xhci_pci -qemu.device qemu-xhci`. Shares work on every
-arch except `arm` and `riscv64`.
+USB works on every arch with `-module xhci_pci -qemu.device qemu-xhci`. Shares work on
+every arch.
 
 ```sh
 qemu-test test -arch riscv64 ./internal/guesttests

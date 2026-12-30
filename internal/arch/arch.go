@@ -117,13 +117,18 @@ var linuxArches = map[string]Arch{
 		BundleConfig: &bundler.Config{
 			Sources: []bundler.Source{
 				{
-					URL: "https://deb.debian.org/debian/dists/trixie/main/installer-armhf/current/images/netboot/vmlinuz",
-					Dst: "vmlinuz",
-				},
-				{
-					URL:     "https://deb.debian.org/debian/dists/trixie/main/installer-armhf/current/images/netboot/initrd.gz",
+					Debian: &bundler.DebianRef{
+						Mirror:    "https://deb.debian.org/debian",
+						Suite:     "trixie",
+						Component: "main",
+						Arch:      "armhf",
+						Via:       "linux-image-armmp",
+						AbiDep:    "linux-image-{abi}-armmp",
+						Package:   "linux-image-{abi}-armmp",
+					},
 					Archive: true,
 					Files: map[string]string{
+						"boot/vmlinuz-*":         "vmlinuz",
 						"usr/lib/modules/*/./**": "modules/",
 					},
 				},
@@ -140,13 +145,18 @@ var linuxArches = map[string]Arch{
 		BundleConfig: &bundler.Config{
 			Sources: []bundler.Source{
 				{
-					URL: "https://deb.debian.org/debian/dists/trixie/main/installer-riscv64/current/images/netboot/debian-installer/riscv64/linux",
-					Dst: "vmlinuz",
-				},
-				{
-					URL:     "https://deb.debian.org/debian/dists/trixie/main/installer-riscv64/current/images/netboot/debian-installer/riscv64/initrd.gz",
+					Debian: &bundler.DebianRef{
+						Mirror:    "https://deb.debian.org/debian",
+						Suite:     "trixie",
+						Component: "main",
+						Arch:      "riscv64",
+						Via:       "linux-image-riscv64",
+						AbiDep:    "linux-image-{abi}-riscv64",
+						Package:   "linux-image-{abi}-riscv64",
+					},
 					Archive: true,
 					Files: map[string]string{
+						"boot/vmlinux-*":         "vmlinuz",
 						"usr/lib/modules/*/./**": "modules/",
 					},
 				},
