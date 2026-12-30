@@ -141,7 +141,7 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-module <name>` | | Load a kernel module in the guest before the binary runs (dependencies auto-resolved); repeatable. Skipped when the module is built into the kernel; an error when the kernel does not have it |
 | `-smp <n>` | `2` | Guest vCPUs |
 | `-mem <m>` | `1024` | Guest RAM in MB (a bare qemu `-m` value, so `2G` works) |
-| `-kvm auto\|on\|off` | `auto` | KVM acceleration: `auto` enables it when the guest arch matches the host and `/dev/kvm` is writable, else falls back to TCG emulation; `on` requires KVM; `off` forces TCG |
+| `-accel auto\|kvm\|hvf\|tcg` | `auto` | qemu accelerator. `auto` uses the host's hypervisor when the guest arch matches the host: KVM on Linux when `/dev/kvm` is writable, hvf on macOS when qemu and the machine support it. Otherwise, or with `tcg`, the guest is emulated. `auto` adds nothing when `-qemu.arg` already picks an accelerator, and on macOS emulates when it sets `-cpu`, since Apple silicon runs only the host's CPU model |
 | `-append <tokens>` | | Extra kernel command-line tokens, merged after `console=...` (e.g. `-append "loglevel=7 quiet"`) |
 | `-timeout <dur>` | derived | Max wall clock for the whole run (boot included); `0` disables the limit. Unset, it is the binary's `-test.timeout` plus 1m (`go test` always passes one), else `5m` |
 | `-keep` | `false` | Keep the temp dir and log the qemu command line instead of removing the dir on exit |
@@ -377,7 +377,7 @@ If the guest never reports an exit status (kernel panic, init crash, bad qemu ar
 the tool reports a boot/init failure, distinct from an ordinary test failure, and prints the
 **tail of the console output** so the cause is visible without re-running.
 
-- `-v` shows kernel/boot console output and the resolved KVM mode.
+- `-v` shows kernel/boot console output and the accelerator in use.
 - `-keep` retains the temp dir (the initramfs, a FreeBSD guest's `root.iso` and `esp.img`, or
   an OpenBSD guest's `root.img`, plus `qmp.sock`) and logs the exact qemu command line.
 - `-append` adds kernel command-line tokens, e.g. `loglevel=7`.
@@ -460,7 +460,7 @@ Limitations:
 - **No `-append` or `-kernel`.**
 - The root image is held in guest memory, so a very large test binary needs more `-mem`; the
   tool warns when it is a quarter of `-mem` or more. arm64 edk2 needs at least 128 MB.
-- Booting takes about 10–15 s under TCG emulation (KVM is untested with FreeBSD guests).
+- A run takes about 11 s under TCG emulation and 8 s with hvf (KVM is untested with FreeBSD guests).
 
 ## OpenBSD guests
 
@@ -520,8 +520,9 @@ Limitations:
 - **Shares are copies**, as described above.
 - **No `-module`, `-append`, or `-kernel`.**
 - `/tmp` and the share directories live in guest RAM, so they count against `-mem`.
-- A run takes about 13 s under TCG emulation (KVM is untested with OpenBSD guests). arm64 uses
-  `-cpu max,sve=off,sme=off`, since the kernel faults on SVE and SME.
+- A run takes about 13 s under TCG emulation and 7 s with hvf (KVM is untested with OpenBSD
+  guests). The arm64 kernel faults on SVE and SME, so emulation uses `-cpu max,sve=off,sme=off`. A
+  hypervisor passes the host's CPU through; if that has SVE or SME, `-accel tcg` avoids them.
 
 ## How it works
 
@@ -564,7 +565,7 @@ The guest and host communicate over a small line protocol on the serial console:
 |------|---------|
 | *n* | The binary's own exit code (`0` when tests pass, `1` when they fail) |
 | `1` | Tool failure: the guest reported a setup error, the run timed out or was interrupted, or the guest produced no exit status (boot/init failure). The reason is printed to stderr prefixed `qemu-test:` |
-| `2` | Usage error (bad flags, missing or unusable binary, malformed `-env`/`-kvm`/`-share`) |
+| `2` | Usage error (bad flags, missing or unusable binary, malformed `-env`/`-accel`/`-share`) |
 
 `qemu-test test` exits with `go test`'s exit code.
 

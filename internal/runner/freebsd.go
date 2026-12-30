@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"crypto/rand"
 	"debug/pe"
 	"fmt"
 	"log/slog"
@@ -93,8 +94,12 @@ func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, o O
 		esp = append(esp, builder.ImageFile{Name: "boot/kernel/" + m + ".ko", Src: src})
 		mods = append(mods, "/boot/kernel/"+m+".ko")
 	}
-	rc := builder.LoaderRC(a.Console, kernel, mods, "/boot/root.iso")
-	esp = append(esp, builder.ImageFile{Name: "boot/loader.rc", Data: []byte(rc)})
+	entropy := make([]byte, 4096)
+	_, _ = rand.Read(entropy) //nolint:errcheck // never fails
+	rc := builder.LoaderRC(a.Console, kernel, mods, "/boot/entropy", "/boot/root.iso")
+	esp = append(esp,
+		builder.ImageFile{Name: "boot/entropy", Data: entropy},
+		builder.ImageFile{Name: "boot/loader.rc", Data: []byte(rc)})
 
 	espPath := filepath.Join(dir, "esp.img")
 	slog.Debug("Building boot disk")

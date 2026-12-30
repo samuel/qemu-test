@@ -218,9 +218,10 @@ func BuildESP(out string, files []ImageFile) error {
 }
 
 // LoaderRC returns a /boot/loader.rc command script for the FreeBSD loader. It
-// selects the console, makes a panic reboot at once, points the kernel at the root image and /init, loads the
-// kernel, modules (paths on the boot disk), and root image, and boots.
-func LoaderRC(console, kernel string, modules []string, rootImage string) string {
+// selects the console, makes a panic reboot at once,
+// points the kernel at the root image and /init, loads the kernel, modules,
+// entropy file, and root image (paths on the boot disk), and boots.
+func LoaderRC(console, kernel string, modules []string, entropy, rootImage string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "set console=%s\n", console)
 	if console == "comconsole" {
@@ -236,6 +237,9 @@ func LoaderRC(console, kernel string, modules []string, rootImage string) string
 	for _, m := range modules {
 		fmt.Fprintf(&b, "load %s\n", m)
 	}
+	// Seeds the random device at boot. On a CPU without a random number
+	// instruction, the kernel would otherwise take about 5 s to gather entropy.
+	fmt.Fprintf(&b, "load -t boot_entropy_cache %s\n", entropy)
 	fmt.Fprintf(&b, "load -t md_image %s\n", rootImage)
 	b.WriteString("boot\n")
 	return b.String()

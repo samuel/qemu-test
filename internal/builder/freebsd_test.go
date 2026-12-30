@@ -134,7 +134,7 @@ func TestBuildESP(t *testing.T) {
 }
 
 func TestLoaderRC(t *testing.T) {
-	got := LoaderRC("comconsole", "/boot/kernel/kernel", []string{"/boot/kernel/virtio_random.ko"}, "/boot/root.iso")
+	got := LoaderRC("comconsole", "/boot/kernel/kernel", []string{"/boot/kernel/virtio_random.ko"}, "/boot/entropy", "/boot/root.iso")
 	want := `set console=comconsole
 set boot_serial=YES
 set kern.panic_reboot_wait_time=0
@@ -143,19 +143,21 @@ set init_path=/init
 set vfs.root.mountfrom=cd9660:/dev/md0
 load /boot/kernel/kernel
 load /boot/kernel/virtio_random.ko
+load -t boot_entropy_cache /boot/entropy
 load -t md_image /boot/root.iso
 boot
 `
 	if got != want {
 		t.Errorf("LoaderRC =\n%s\nwant\n%s", got, want)
 	}
-	got = LoaderRC("efi", "/boot/kernel/kernel", nil, "/boot/root.iso")
+	got = LoaderRC("efi", "/boot/kernel/kernel", nil, "/boot/entropy", "/boot/root.iso")
 	want = `set console=efi
 set kern.panic_reboot_wait_time=0
 set debug.debugger_on_panic=0
 set init_path=/init
 set vfs.root.mountfrom=cd9660:/dev/md0
 load /boot/kernel/kernel
+load -t boot_entropy_cache /boot/entropy
 load -t md_image /boot/root.iso
 boot
 `

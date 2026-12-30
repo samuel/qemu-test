@@ -160,16 +160,16 @@ func TestBootArgsAmd64ByteIdentity(t *testing.T) {
 	}
 }
 
-func TestBootArgsKVM(t *testing.T) {
+func TestBootArgsAccel(t *testing.T) {
 	a, err := Lookup("linux", "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// KVM enabled: -enable-kvm appears and (no user -cpu) the tool selects -cpu host.
-	got := a.BootArgs(BootConfig{KernelPath: "/tmp/k", InitrdPath: "/tmp/i", QMPSock: "/tmp/q", KVM: true})
+	// KVM: -accel kvm appears and (no user -cpu) the tool selects -cpu host.
+	got := a.BootArgs(BootConfig{KernelPath: "/tmp/k", InitrdPath: "/tmp/i", QMPSock: "/tmp/q", Accel: AccelKVM})
 	want := []string{
 		"-kernel", "/tmp/k",
-		"-enable-kvm",
+		"-accel", "kvm",
 		"-cpu", "host",
 		"-serial", "stdio",
 		"-display", "none",
@@ -183,13 +183,13 @@ func TestBootArgsKVM(t *testing.T) {
 		t.Fatalf("kvm BootArgs =\n%q\nwant\n%q", got, want)
 	}
 
-	// A user-supplied -cpu suppresses the tool's -cpu host but keeps -enable-kvm.
-	got = a.BootArgs(BootConfig{KernelPath: "/tmp/k", InitrdPath: "/tmp/i", QMPSock: "/tmp/q", KVM: true, UserSetCPU: true})
+	// A user-supplied -cpu suppresses the tool's -cpu host but keeps -accel.
+	got = a.BootArgs(BootConfig{KernelPath: "/tmp/k", InitrdPath: "/tmp/i", QMPSock: "/tmp/q", Accel: AccelKVM, UserSetCPU: true})
 	if slices.Contains(got, "-cpu") {
 		t.Fatalf("kvm+UserSetCPU should not emit the tool's -cpu, got %q", got)
 	}
-	if !slices.Contains(got, "-enable-kvm") {
-		t.Fatalf("kvm should still emit -enable-kvm, got %q", got)
+	if !slices.Contains(got, "-accel") {
+		t.Fatalf("kvm should still emit -accel, got %q", got)
 	}
 }
 

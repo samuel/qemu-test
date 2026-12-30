@@ -21,7 +21,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,35 +49,11 @@ type Options struct {
 	WorkDir        string        // guest working directory for the binary; "" leaves it at /
 	Shares         []Share       // host directories shared into the guest
 	QEMUArgs       []string      // user/resource qemu args, before the arch boot args
-	KVM            bool          // enable KVM acceleration
+	Accel          string        // qemu accelerator, from ResolveAccel
 	Keep           bool          // keep the temp dir and log the qemu command line
 	ExtraCmdline   []string      // extra kernel cmdline tokens, merged after console=
 	Timeout        time.Duration // max wall-clock for the VM run; 0 = no limit
 	EmbedFiles     embed.FS      // embedded init source + go.mod/go.sum
-}
-
-// ResolveKVM decides whether to enable KVM acceleration. "auto" enables only
-// when the guest arch matches the host (KVM cannot accelerate cross-architecture
-// emulation) and /dev/kvm is writable.
-func ResolveKVM(mode, guestArch string) (bool, error) {
-	switch mode {
-	case "off":
-		return false, nil
-	case "on":
-		return true, nil
-	case "auto":
-		if guestArch != runtime.GOARCH {
-			return false, nil
-		}
-		f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
-		if err != nil {
-			return false, nil
-		}
-		_ = f.Close() //nolint:errcheck // probe only; the open succeeding is the signal
-		return true, nil
-	default:
-		return false, fmt.Errorf("invalid -kvm %q (want auto, on, or off)", mode)
-	}
 }
 
 // firmwareDirs returns candidate directories for a qemu firmware blob. The first
@@ -224,7 +199,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 	bc := arch.BootConfig{
 		FirmwarePath: firmwarePath,
 		QMPSock:      qmpSock,
-		KVM:          o.KVM,
+		Accel:        o.Accel,
 		UserSetCPU:   slices.Contains(o.QEMUArgs, "-cpu"),
 		ExtraCmdline: o.ExtraCmdline,
 	}

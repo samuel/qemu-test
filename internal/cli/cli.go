@@ -70,7 +70,7 @@ type vmFlags struct {
 	mem         string
 	cwd         string
 	timeout     time.Duration
-	kvm         string
+	accel       string
 	cmdline     string
 	keep        bool
 }
@@ -89,7 +89,7 @@ func (v *vmFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&v.mem, "mem", "1024", "Guest RAM in MB (a bare -m value, so a qemu suffix like \"2G\" also works)")
 	fs.StringVar(&v.cwd, "cwd", cwdReadOnly, "How the current directory reaches the guest: ro or rw shares it at the same path and runs the binary there; none runs the binary in /")
 	fs.DurationVar(&v.timeout, "timeout", 0, "Max wall-clock for the VM run; 0 = no limit (default: the binary's -test.timeout plus 1m, else 5m)")
-	fs.StringVar(&v.kvm, "kvm", "auto", "KVM acceleration: auto (on when the guest arch matches the host and /dev/kvm is writable), on, or off")
+	fs.StringVar(&v.accel, "accel", runner.AccelAuto, "qemu accelerator: auto (the host's hypervisor when it is available and the guest arch matches the host, else tcg), kvm, hvf, or tcg (emulation)")
 	fs.StringVar(&v.cmdline, "append", "", "Extra kernel command-line tokens, merged after console=...; e.g. -append \"loglevel=7 quiet\"")
 	fs.BoolVar(&v.keep, "keep", false, "Keep the temp dir (initramfs, qmp.sock) and log the full qemu command line instead of removing it on exit")
 }
@@ -103,6 +103,9 @@ func (v *vmFlags) validate() error {
 	}
 	if v.bundle != "" && v.kernel != "" {
 		return errors.New("-bundle and -kernel are mutually exclusive")
+	}
+	if err := runner.ValidateAccel(v.accel); err != nil {
+		return err
 	}
 	switch v.cwd {
 	case cwdReadOnly, cwdReadWrite, cwdNone:
@@ -191,12 +194,6 @@ func runCommand(args []string, embedFiles embed.FS) int {
 		return fail(2, err)
 	}
 
-	kvm, err := runner.ResolveKVM(vm.kvm, a.GOARCH)
-	if err != nil {
-		return fail(2, err)
-	}
-	slog.Debug("kvm acceleration", "mode", vm.kvm, "enabled", kvm)
-
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fail(1, err)
@@ -224,6 +221,12 @@ func runCommand(args []string, embedFiles embed.FS) int {
 	qemuArgs = append(qemuArgs, parseRawQemuArgs(vm.qemuRawArgs)...)
 	qemuArgs = append(qemuArgs, "-smp", strconv.Itoa(vm.smp), "-m", vm.mem)
 
+	accel, err := runner.ResolveAccel(vm.accel, a, qemuArgs)
+	if err != nil {
+		return fail(2, err)
+	}
+	slog.Debug("qemu accelerator", "mode", vm.accel, "accel", accel)
+
 	// go test stops an -exec program with SIGQUIT on timeout; shutting down on it
 	// kills qemu and reports the console tail.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
@@ -242,7 +245,7 @@ func runCommand(args []string, embedFiles embed.FS) int {
 		WorkDir:        workDir,
 		Shares:         shares,
 		QEMUArgs:       qemuArgs,
-		KVM:            kvm,
+		Accel:          accel,
 		Keep:           vm.keep,
 		ExtraCmdline:   strings.Fields(vm.cmdline),
 		Timeout:        timeout,

@@ -11,6 +11,13 @@ import (
 	"samuelks.com/qemu-test/internal/bundler"
 )
 
+// qemu accelerators.
+const (
+	AccelKVM = "kvm" // Linux
+	AccelHVF = "hvf" // macOS
+	AccelTCG = "tcg" // emulation
+)
+
 // Arch is the per-target configuration needed to boot a guest.
 // -kernel/-bundle override the defaults for any target.
 type Arch struct {
@@ -470,7 +477,7 @@ type BootConfig struct {
 	DiskPath     string // FreeBSD boot disk (EFI system partition image) or OpenBSD root image
 	CopyOutPath  string // OpenBSD disk the guest writes the writable shares to; "" omits it
 	QMPSock      string
-	KVM          bool     // append -enable-kvm and use -cpu host
+	Accel        string   // accelerator; KVM and HVF use -cpu host. "" means TCG, qemu's default
 	UserSetCPU   bool     // user passed -cpu via -qemu.arg; suppress the tool's -cpu
 	ExtraCmdline []string // extra kernel -append tokens, merged after console=
 }
@@ -508,13 +515,14 @@ func (a Arch) BootArgs(c BootConfig) []string {
 	if a.Machine != "" {
 		args = append(args, "-machine", a.Machine)
 	}
-	if c.KVM {
-		args = append(args, "-enable-kvm")
+	hypervisor := c.Accel == AccelKVM || c.Accel == AccelHVF
+	if hypervisor {
+		args = append(args, "-accel", c.Accel)
 	}
 	switch {
 	case c.UserSetCPU:
 		// A user-supplied -cpu precedes these args and takes precedence.
-	case c.KVM:
+	case hypervisor:
 		args = append(args, "-cpu", "host")
 	case a.CPU != "":
 		args = append(args, "-cpu", a.CPU)

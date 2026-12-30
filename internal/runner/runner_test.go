@@ -5,37 +5,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
-
-func TestResolveKVM(t *testing.T) {
-	if got, err := ResolveKVM("off", runtime.GOARCH); err != nil || got {
-		t.Errorf("ResolveKVM(off) = %v, %v; want false, nil", got, err)
-	}
-	if got, err := ResolveKVM("on", runtime.GOARCH); err != nil || !got {
-		t.Errorf("ResolveKVM(on) = %v, %v; want true, nil", got, err)
-	}
-	if _, err := ResolveKVM("bogus", runtime.GOARCH); err == nil {
-		t.Error("ResolveKVM(bogus) = nil error, want error")
-	}
-
-	// auto never enables for a guest arch that cannot match the host, whatever
-	// /dev/kvm says.
-	otherArch := "arm64"
-	if runtime.GOARCH == "arm64" {
-		otherArch = "amd64"
-	}
-	if got, err := ResolveKVM("auto", otherArch); err != nil || got {
-		t.Errorf("ResolveKVM(auto, cross-arch %q) = %v, %v; want false, nil", otherArch, got, err)
-	}
-
-	// auto on the host arch must not error (result depends on /dev/kvm presence).
-	if _, err := ResolveKVM("auto", runtime.GOARCH); err != nil {
-		t.Errorf("ResolveKVM(auto, host arch) error: %v", err)
-	}
-}
 
 func TestTailSuffix(t *testing.T) {
 	if got := tailSuffix(nil); got != "" {
