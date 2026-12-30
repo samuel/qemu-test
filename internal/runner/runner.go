@@ -47,6 +47,8 @@ type Options struct {
 	Env            []string      // KEY=VALUE env for the binary
 	WorkDir        string        // guest working directory for the binary; "" leaves it at /
 	Shares         []Share       // host directories shared into the guest
+	Overlays       []string      // host directories copied over the guest root, in order
+	Files          []GuestFile   // host files copied into the guest root, over the overlays
 	QEMUArgs       []string      // user/resource qemu args, before the arch boot args
 	Accel          string        // qemu accelerator, from ResolveAccel
 	Keep           bool          // keep the temp dir and log the qemu command line
@@ -434,7 +436,7 @@ func copyEmbedFS(out *os.Root, efs embed.FS) error {
 // tree and returns each resulting .ko, in dependency order, as an entry at the
 // initramfs root named by its basename, which modules.Resolve guarantees is
 // unique.
-func resolveModules(names, optional []string, mem, modulesDir string) ([]builder.Entry, error) {
+func resolveModules(names, optional []string, modulesDir string) ([]builder.Entry, error) {
 	load, skipped, err := modules.Resolve(modulesDir, names, optional)
 	if err != nil {
 		return nil, err
@@ -443,18 +445,13 @@ func resolveModules(names, optional []string, mem, modulesDir string) ([]builder
 		slog.Debug("modules not loaded", "modules", skipped)
 	}
 	var files []builder.Entry
-	var total int64
 	for _, m := range load {
 		data, err := os.ReadFile(m.HostPath)
 		if err != nil {
 			return nil, fmt.Errorf("read module %q: %w", m.HostPath, err)
 		}
 		files = append(files, builder.Entry{Name: m.Base, Data: data, Mode: 0o644})
-		total += int64(len(data))
 		slog.Debug("packing module", "name", m.Name, "file", m.Base, "bytes", len(data))
-	}
-	if total > 0 {
-		warnGuestMemory("packed kernel modules (the initramfs is unpacked into guest memory)", total, mem)
 	}
 	return files, nil
 }
@@ -580,8 +577,8 @@ func initKey(target builder.Target, efs embed.FS) (string, error) {
 }
 
 // writeLinuxInitramfs builds the Linux initramfs in dir and returns its path: init,
-// the binary as /tests, the config files, and the requested kernel modules with
-// test-modules.txt listing them in load order.
+// the binary as /tests, the config files, the requested kernel modules with
+// test-modules.txt listing them in load order, and the -overlay and -file files.
 func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, initBin []byte, config map[string]string) (string, error) {
 	// BootArgs always attaches a virtio-rng device; its driver feeds the guest
 	// entropy pool.
@@ -599,7 +596,7 @@ func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, in
 	for name, data := range config {
 		files = append(files, builder.Entry{Name: name, Data: []byte(data), Mode: 0o644})
 	}
-	mods, err := resolveModules(o.Modules, optional, o.Mem, env.ModulesPath)
+	mods, err := resolveModules(o.Modules, optional, env.ModulesPath)
 	if err != nil {
 		return "", err
 	}
@@ -610,6 +607,25 @@ func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, in
 	files = append(files, mods...)
 	files = append(files, builder.Entry{Name: "test-modules.txt", Data: []byte(strings.Join(modNames, "\n")), Mode: 0o644})
 
+	extra, err := guestFiles(o.Overlays, o.Files)
+	if err != nil {
+		return "", err
+	}
+	if err := checkGuestFiles(extra, files, shares); err != nil {
+		return "", err
+	}
+	var total int64
+	for _, e := range slices.Concat(mods, extra) {
+		n, err := e.Size()
+		if err != nil {
+			return "", err
+		}
+		total += n
+	}
+	if total > 0 {
+		warnGuestMemory("the modules and files in the initramfs (unpacked into guest memory)", total, o.Mem)
+	}
+
 	ifs, err := os.Create(filepath.Join(dir, "initramfs.gz"))
 	if err != nil {
 		return "", err
@@ -617,19 +633,19 @@ func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, in
 	//nolint:errcheck // writeInitramfs' checked gzip close flushes the data. This close only releases the fd on error paths.
 	defer ifs.Close()
 	slog.Debug("Building initramfs")
-	if err := writeInitramfs(ifs, files); err != nil {
+	if err := writeInitramfs(ifs, extra, files); err != nil {
 		return "", err
 	}
 	return ifs.Name(), nil
 }
 
-// writeInitramfs writes the gzipped initramfs holding files.
-func writeInitramfs(out io.Writer, files []builder.Entry) error {
+// writeInitramfs writes the gzipped initramfs holding the layers' entries.
+func writeInitramfs(out io.Writer, layers ...[]builder.Entry) error {
 	w := gzip.NewWriter(out)
 	//nolint:errcheck // After a successful build the writer is closed and the error checked. This covers the failure paths.
 	defer w.Close()
 
-	if err := builder.BuildInitramfs(w, files); err != nil {
+	if err := builder.BuildInitramfs(w, layers...); err != nil {
 		return err
 	}
 	if err := w.Close(); err != nil {

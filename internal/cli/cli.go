@@ -62,6 +62,8 @@ type vmFlags struct {
 	env         MultiStringFlag
 	modules     MultiStringFlag
 	shares      MultiStringFlag
+	files       MultiStringFlag
+	overlays    MultiStringFlag
 	kernel      string
 	bundle      string
 	refresh     bool
@@ -81,6 +83,8 @@ func (v *vmFlags) register(fs *flag.FlagSet) {
 	fs.Var(&v.env, "env", "Environment variable KEY=VALUE for the binary; repeatable")
 	fs.Var(&v.modules, "module", "Kernel module to load in the guest before the binary runs, by name (repeatable); dependencies are resolved automatically and modules already built into the kernel are skipped, and one the kernel does not have is an error")
 	fs.Var(&v.shares, "share", "Host dir shared into the guest over virtio-9p, as hostdir[:guestpath][:ro] (repeatable); the guest path defaults to the host path")
+	fs.Var(&v.files, "file", "Host file copied into the guest's root filesystem, as hostfile:/guest/path (repeatable); Linux guests only")
+	fs.Var(&v.overlays, "overlay", "Host dir whose contents are copied over the guest's root filesystem (repeatable); a later one replaces files of an earlier one, and -file replaces both. Linux guests only")
 	fs.StringVar(&v.kernel, "kernel", "", "Path or http(s) URL of a bare kernel image, overriding the arch default; URLs are downloaded and cached. Mutually exclusive with -bundle")
 	fs.StringVar(&v.bundle, "bundle", "", "Path or http(s) URL of a boot bundle (tgz/tar or directory) supplying the kernel plus its matching modules, overriding the arch default; URLs are downloaded, cached, and extracted. Mutually exclusive with -kernel")
 	fs.BoolVar(&v.refresh, "refresh", false, "Re-validate a URL kernel or bundle, or the default bundle's upstream sources, against the remote (conditional GET) and re-download if changed")
@@ -125,6 +129,10 @@ func (v *vmFlags) validateGuest(goos string) error {
 		return fmt.Errorf("-append is not supported for %s guests", goos)
 	case v.kernel != "":
 		return fmt.Errorf("-kernel takes a Linux kernel; use -bundle for %s guests", goos)
+	case len(v.files) != 0:
+		return fmt.Errorf("-file is not supported for %s guests", goos)
+	case len(v.overlays) != 0:
+		return fmt.Errorf("-overlay is not supported for %s guests", goos)
 	case goos == "openbsd" && len(v.modules) != 0:
 		return errors.New("-module is not supported for openbsd guests: OpenBSD has no loadable kernel modules")
 	}
@@ -203,6 +211,11 @@ func runCommand(args []string, embedFiles embed.FS) int {
 		return fail(2, err)
 	}
 
+	files, err := parseFiles(vm.files)
+	if err != nil {
+		return fail(2, err)
+	}
+
 	timeout := vm.timeout
 	if !flagSet(fs, "timeout") {
 		timeout = defaultTimeout
@@ -244,6 +257,8 @@ func runCommand(args []string, embedFiles embed.FS) int {
 		Env:            vm.env,
 		WorkDir:        workDir,
 		Shares:         shares,
+		Overlays:       vm.overlays,
+		Files:          files,
 		QEMUArgs:       qemuArgs,
 		Accel:          accel,
 		Keep:           vm.keep,

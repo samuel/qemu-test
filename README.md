@@ -147,11 +147,13 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-keep` | `false` | Keep the temp dir and log the qemu command line instead of removing the dir on exit |
 | `-cwd ro\|rw\|none` | `ro` | Share the current directory into the guest at the same path and run the binary there (see [Working directory and shares](#working-directory-and-shares)) |
 | `-share <spec>` | | Share a host dir into the guest, as `hostdir[:guestpath][:ro]`; repeatable |
+| `-file <spec>` | | Copy a host file into the guest's root filesystem, as `hostfile:/guest/path`; repeatable (see [Extra guest files](#extra-guest-files)) |
+| `-overlay <dir>` | | Copy a host dir's contents over the guest's root filesystem; repeatable |
 | `-qemu.device <dev>` | | Add a qemu `-device`; repeatable |
 | `-qemu.arg <arg>` | | Pass a raw argument to qemu; repeatable |
 
-The `test` wrapper accepts the same flags plus `-os <goos>` and `-arch <goarch>`. `-append` and
-`-kernel` apply only to Linux guests and are rejected for FreeBSD and OpenBSD. `-module` is
+The `test` wrapper accepts the same flags plus `-os <goos>` and `-arch <goarch>`. `-append`,
+`-kernel`, `-file`, and `-overlay` apply only to Linux guests and are rejected for FreeBSD and OpenBSD. `-module` is
 rejected for OpenBSD, which has no loadable kernel modules.
 
 ## Kernels, bundles & modules
@@ -352,6 +354,25 @@ in the guest as an empty directory, so the binary runs, but `testdata/` is missi
 files are lost. The tool logs a warning per share. FreeBSD guests mount shares with `p9fs`, which the loader
 preloads. OpenBSD has no 9p client, so OpenBSD guests get copies instead (see
 [OpenBSD guests](#openbsd-guests)).
+
+### Extra guest files
+
+A Linux guest's root filesystem starts almost empty: there is no `/etc/passwd`, for example. Two flags
+add files to it:
+
+```sh
+qemu-test -file ./passwd:/etc/passwd pkg.test     # one file
+qemu-test -overlay ./rootfs pkg.test              # ./rootfs/etc/hosts becomes /etc/hosts
+```
+
+- Both are repeatable. A later `-overlay` replaces files of an earlier one, and `-file` replaces both.
+- Files keep their modes and belong to root. An overlay may hold directories and symlinks; sockets and
+  devices are skipped. `-file` follows a symlink on the host.
+- They are copies in guest memory. The guest can change them, and the host does not see it. For a large
+  tree, or one that can be anywhere in the guest, use `-share dir:/path:ro` instead.
+- A file the binary would not see is an error: one in `/dev`, `/proc`, `/run`, `/sys`, `/tmp`, or a
+  share, where the guest mounts a filesystem, or one in place of `qemu-test`'s own files (`/init`,
+  `/tests`, `/test-*.txt`, and the loaded `.ko` files).
 
 ### QEMU devices and raw arguments
 

@@ -114,15 +114,25 @@ func WalkTree(dir string) ([]Entry, error) {
 	return entries, nil
 }
 
-// BuildInitramfs writes a newc cpio archive of the layers' entries, owned by
-// root. An entry replaces one of the same path in an earlier layer; a path
-// given twice in one layer is an error. Missing parent directories are added,
+// Size returns the length of a regular file's contents, and 0 for other types.
+func (e Entry) Size() (int64, error) {
+	if !e.Mode.IsRegular() {
+		return 0, nil
+	}
+	return ImageFile{Src: e.Src, Data: e.Data}.size()
+}
+
+// BuildInitramfs writes a newc cpio archive of the layers' entries, merged as
+// MergeLayers does and owned by root. Missing parent directories are added,
 // since the kernel does not create them. Records are sorted by name, which puts
 // a directory before its contents, and carry no times, so the same input gives
 // the same output.
 func BuildInitramfs(out io.Writer, layers ...[]Entry) error {
 	entries, err := mergeLayers(layers)
 	if err != nil {
+		return err
+	}
+	if err := addParents(entries); err != nil {
 		return err
 	}
 	w := cpio.NewWriter(out)
@@ -134,35 +144,96 @@ func BuildInitramfs(out io.Writer, layers ...[]Entry) error {
 	return w.Close()
 }
 
-// mergeLayers returns the entries of all layers and their parent directories by
-// normalized name.
+// MergeLayers merges layers of entries into one, sorted by name. An entry
+// replaces one of the same path in an earlier layer; a path given twice in one
+// layer is an error. A path that leads through a directory symlink of an earlier
+// layer is placed at the symlink's target: with lib -> usr/lib, lib/x becomes
+// usr/lib/x. The names of the result are these final paths.
+func MergeLayers(layers ...[]Entry) ([]Entry, error) {
+	merged, err := mergeLayers(layers)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(merged))
+	for _, name := range slices.Sorted(maps.Keys(merged)) {
+		entries = append(entries, merged[name])
+	}
+	return entries, nil
+}
+
+// mergeLayers is MergeLayers with the result keyed by name.
 func mergeLayers(layers [][]Entry) (map[string]Entry, error) {
 	merged := map[string]Entry{}
 	for _, layer := range layers {
-		seen := make(map[string]bool, len(layer))
+		placed := make(map[string]Entry, len(layer))
 		for _, e := range layer {
 			name := cpio.Normalize(e.Name)
 			if !fs.ValidPath(name) || name == "." {
 				return nil, fmt.Errorf("invalid initramfs path %q", e.Name)
 			}
-			if seen[name] {
+			name, err := followLinks(merged, name, e.Mode.IsDir())
+			if err != nil {
+				return nil, err
+			}
+			if name == "." {
+				continue // a directory placed at a symlink to the root
+			}
+			if _, ok := placed[name]; ok {
 				return nil, fmt.Errorf("duplicate initramfs path %q", name)
 			}
-			seen[name] = true
-			merged[name] = e
+			e.Name = name
+			placed[name] = e
 		}
+		maps.Copy(merged, placed)
 	}
-	for _, name := range slices.Collect(maps.Keys(merged)) {
+	return merged, nil
+}
+
+// maxLinks is how many symlinks a path may lead through, as in Linux.
+const maxLinks = 40
+
+// followLinks resolves the symlinks of tree that name leads through, taking the
+// tree's root as /. The last element is followed only when followLast is set.
+func followLinks(tree map[string]Entry, name string, followLast bool) (string, error) {
+	cur := "."
+	rest := strings.Split(name, "/")
+	for links := 0; len(rest) > 0; {
+		elem := rest[0]
+		rest = rest[1:]
+		if elem == ".." {
+			cur = path.Dir(cur) // the parent of "." is "."
+			continue
+		}
+		next := path.Join(cur, elem)
+		e, ok := tree[next]
+		if !ok || e.Mode.Type() != fs.ModeSymlink || (len(rest) == 0 && !followLast) {
+			cur = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return "", fmt.Errorf("initramfs path %q leads through too many symlinks", name)
+		}
+		if path.IsAbs(e.Link) {
+			cur = "."
+		}
+		rest = append(strings.Split(e.Link, "/"), rest...)
+	}
+	return cur, nil
+}
+
+// addParents adds the missing parent directories of entries.
+func addParents(entries map[string]Entry) error {
+	for _, name := range slices.Collect(maps.Keys(entries)) {
 		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-			parent, ok := merged[dir]
+			parent, ok := entries[dir]
 			if !ok {
-				merged[dir] = Entry{Mode: fs.ModeDir | 0o755}
+				entries[dir] = Entry{Name: dir, Mode: fs.ModeDir | 0o755}
 			} else if !parent.Mode.IsDir() {
-				return nil, fmt.Errorf("initramfs path %q is under %q, which is not a directory", name, dir)
+				return fmt.Errorf("initramfs path %q is under %q, which is not a directory", name, dir)
 			}
 		}
 	}
-	return merged, nil
+	return nil
 }
 
 // writeEntry writes e to w as the record for name.

@@ -91,7 +91,10 @@ func TestBuildInitramfsErrors(t *testing.T) {
 	}{
 		{"duplicate", [][]Entry{{file("init"), file("/init")}}, "duplicate"},
 		{"under a file", [][]Entry{{file("a/b/c")}, {file("a")}}, "not a directory"},
-		{"under a symlink", [][]Entry{{{Name: "lib", Mode: fs.ModeSymlink, Link: "usr/lib"}}, {file("lib/x")}}, "not a directory"},
+		{"under a symlink of the same layer", [][]Entry{{{Name: "lib", Mode: fs.ModeSymlink, Link: "usr/lib"}, file("lib/x")}}, "not a directory"},
+		{"symlink over a directory", [][]Entry{{file("lib/x")}, {{Name: "lib", Mode: fs.ModeSymlink, Link: "usr/lib"}}}, "not a directory"},
+		{"same path through a symlink", [][]Entry{{{Name: "lib", Mode: fs.ModeSymlink, Link: "usr/lib"}}, {file("lib/x"), file("usr/lib/x")}}, "duplicate"},
+		{"symlink loop", [][]Entry{{{Name: "a", Mode: fs.ModeSymlink, Link: "a"}}, {file("a/x")}}, "too many symlinks"},
 		{"escape", [][]Entry{{file("../x")}}, "invalid"},
 		{"root", [][]Entry{{file("/")}}, "invalid"},
 		{"missing source", [][]Entry{{{Name: "a", Src: filepath.Join(t.TempDir(), "none")}}}, "no such file"},
@@ -102,6 +105,41 @@ func TestBuildInitramfsErrors(t *testing.T) {
 				t.Errorf("error = %v, want one with %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestMergeLayersFollowsLinks(t *testing.T) {
+	link := func(name, target string) Entry { return Entry{Name: name, Mode: fs.ModeSymlink | 0o777, Link: target} }
+	file := func(name string) Entry { return Entry{Name: name, Mode: 0o644, Data: []byte{}} }
+	dir := func(name string) Entry { return Entry{Name: name, Mode: fs.ModeDir | 0o755} }
+	base := []Entry{
+		link("lib", "usr/lib"), link("lib64", "/lib"), link("var/run", "../../../run"), link("root", "/"),
+		link("etc/resolv.conf", "../run/resolv.conf"),
+	}
+	for _, tc := range []struct {
+		add  Entry
+		want string
+	}{
+		{file("lib/x"), "usr/lib/x"},
+		{file("lib64/a/x"), "usr/lib/a/x"},
+		{file("var/run/x"), "run/x"},
+		{file("root/x"), "x"},
+		{file("etc/resolv.conf"), "etc/resolv.conf"}, // replaces the symlink
+		{dir("lib"), "usr/lib"},                      // keeps the symlink
+		{dir("root"), ""},
+	} {
+		got, err := MergeLayers(base, []Entry{tc.add})
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(got, func(e Entry) bool { return e.Mode.Type() != fs.ModeSymlink })
+		var name string
+		if i >= 0 {
+			name = got[i].Name
+		}
+		if name != tc.want {
+			t.Errorf("%s was placed at %q, want %q", tc.add.Name, name, tc.want)
+		}
 	}
 }
 

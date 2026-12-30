@@ -20,3 +20,21 @@ func TestTestdata(t *testing.T) {
 		}
 	}
 }
+
+// TestInjectedFile reads the file named by GUESTTEST_FILE, which -file or
+// -overlay put in the guest's root filesystem:
+//
+//	qemu-test test -file internal/guesttests/testdata/hello.txt:/etc/hello.txt -env GUESTTEST_FILE=/etc/hello.txt ./internal/guesttests
+func TestInjectedFile(t *testing.T) {
+	name := os.Getenv("GUESTTEST_FILE")
+	if name == "" {
+		t.Skip("GUESTTEST_FILE is not set")
+	}
+	got, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "hello from the host\n"; string(got) != want {
+		t.Fatalf("%s = %q, want %q", name, got, want)
+	}
+}
