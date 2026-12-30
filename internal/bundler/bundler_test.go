@@ -238,6 +238,71 @@ func TestBundleTree(t *testing.T) {
 	}
 }
 
+func TestBundleMergesSources(t *testing.T) {
+	base := writeTemp(t, cpioBytes(t, false,
+		symRec("lib", "usr/lib"), dirRec("usr"), dirRec("usr/lib"), regRec("usr/lib/a", "base"), regRec("etc/hosts", "base")))
+	extra := writeTemp(t, tarBytes(t, false, map[string]string{"lib/": "", "lib/a": "extra", "lib/b": "extra"}))
+	build := func(replace bool) (map[string]string, error) {
+		out := filepath.Join(t.TempDir(), "out.tgz")
+		all := map[string]string{"**": "/"}
+		err := Bundle(context.Background(), &Config{Sources: []Source{
+			{URL: base, Archive: true, Files: all},
+			{URL: extra, Archive: true, Files: all, Replace: replace},
+		}}, out, t.TempDir(), false)
+		if err != nil {
+			return nil, err
+		}
+		got := map[string]string{}
+		return got, readArchive(out, func(e archiveEntry) error {
+			got[e.name] = string(e.content)
+			return nil
+		})
+	}
+	if _, err := build(false); err == nil || !strings.Contains(err.Error(), `duplicate output path "usr/lib/a"`) {
+		t.Errorf("without replace: error = %v, want a duplicate output path", err)
+	}
+	got, err := build(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"usr/lib/a": "extra", "usr/lib/b": "extra", "etc/hosts": "base"} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+}
+
+func TestAddArchiveHardLinks(t *testing.T) {
+	var raw bytes.Buffer
+	tw := tar.NewWriter(&raw)
+	for _, h := range []tar.Header{
+		{Typeflag: tar.TypeReg, Name: "./bin/perl5", Mode: 0o755, Size: 4},
+		{Typeflag: tar.TypeLink, Name: "./bin/perl", Linkname: "./bin/perl5"},
+	} {
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if _, err := tw.Write([]byte("perl")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	local := writeTemp(t, raw.Bytes())
+	for _, files := range []map[string]string{{"bin/*": "out/"}, {"bin/perl": "out/perl"}} {
+		out := map[string]entry{}
+		if err := addArchive(Source{Archive: true, Files: files}, local, out); err != nil {
+			t.Fatal(err)
+		}
+		if e := out["out/perl"]; e.typ != tar.TypeReg || string(e.content) != "perl" || e.mode != 0o755 {
+			t.Errorf("%v: out/perl = %+v, want a copy of perl5", files, e)
+		}
+	}
+}
+
 func TestWriteBundleUnderSymlink(t *testing.T) {
 	err := writeBundle(filepath.Join(t.TempDir(), "out.tgz"), map[string]entry{
 		"lib":   {typ: tar.TypeSymlink, link: "usr/lib"},

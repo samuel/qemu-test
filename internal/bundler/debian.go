@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"samuelks.com/qemu-test/internal/cache"
+	"samuelks.com/qemu-test/internal/decompress"
 )
 
 // resolveDebianURL resolves a DebianRef to a concrete .deb URL: it follows the
@@ -83,7 +84,7 @@ func readMaybeCompressed(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck // read-only handle; close error is non-actionable
-	src, closer, err := decompress(bufio.NewReader(f))
+	src, closer, err := decompress.Reader(bufio.NewReader(f))
 	if err != nil {
 		return nil, err
 	}

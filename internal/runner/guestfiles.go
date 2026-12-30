@@ -20,11 +20,11 @@ type GuestFile struct {
 // They must match mountfs in internal/init/mount_linux.go.
 var initMounts = []string{"/dev", "/proc", "/run", "/sys", "/tmp"}
 
-// guestFiles returns the initramfs entries of the overlay directories and files.
-// A later overlay replaces an earlier one's files, and a file replaces both the
+// guestFiles returns the initramfs entries of a root image's tree with the overlay
+// directories and files over it. A later overlay replaces an earlier one's files, and a file replaces both the
 // overlays' and an earlier file.
-func guestFiles(overlays []string, files []GuestFile) ([]builder.Entry, error) {
-	var layers [][]builder.Entry
+func guestFiles(image []builder.Entry, overlays []string, files []GuestFile) ([]builder.Entry, error) {
+	layers := [][]builder.Entry{image}
 	for _, dir := range overlays {
 		tree, err := builder.WalkTree(dir)
 		if err != nil {

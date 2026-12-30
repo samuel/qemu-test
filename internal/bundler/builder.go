@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"samuelks.com/qemu-test/internal/builder"
 	"samuelks.com/qemu-test/internal/cache"
 )
 
@@ -96,10 +98,14 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 				return fmt.Errorf("%s: %w", src.URL, err)
 			}
 		}
+		added := make(map[string]entry)
 		if src.Archive {
-			err = addArchive(src, local, out)
+			err = addArchive(src, local, added)
 		} else {
-			err = addFile(src, local, out)
+			err = addFile(src, local, added)
+		}
+		if err == nil {
+			err = mergeSource(out, added, src.Replace)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", src.label(), err)
@@ -159,6 +165,8 @@ func addArchive(src Source, local string, out map[string]entry) error {
 
 	// Keyed by rule index: two patterns can normalize to the same glob.
 	matches := make([]int, len(rules))
+	// The output paths of the selected hard links, by the name of their target.
+	hardLinks := make(map[string][]string)
 	err := readArchive(local, func(e archiveEntry) error {
 		for i := range rules {
 			r := rules[i]
@@ -170,7 +178,7 @@ func addArchive(src Source, local string, out map[string]entry) error {
 				continue
 			}
 			if !strings.HasSuffix(r.dst, "/") {
-				if e.typ != tar.TypeReg {
+				if e.typ != tar.TypeReg && e.typ != tar.TypeLink {
 					continue
 				}
 				// A second match is a config error rather than a silent overwrite.
@@ -181,7 +189,10 @@ func addArchive(src Source, local string, out map[string]entry) error {
 			if e.typ == tar.TypeDir && isMatchRoot(r.pp, e.name) {
 				break // dst stands for this directory
 			}
-			if err := addEntry(out, mapDest(r.pp, r.dst, e.name), e.entry); err != nil {
+			dst := mapDest(r.pp, r.dst, e.name)
+			if e.typ == tar.TypeLink {
+				hardLinks[e.link] = append(hardLinks[e.link], dst)
+			} else if err := addEntry(out, dst, e.entry); err != nil {
 				return err
 			}
 			if e.typ != tar.TypeDir {
@@ -201,12 +212,72 @@ func addArchive(src Source, local string, out map[string]entry) error {
 			return fmt.Errorf("glob %q matched no files in archive %s", rules[i].pp.glob, src.URL)
 		}
 	}
+	return addHardLinks(local, hardLinks, out)
+}
+
+// addHardLinks adds a copy of each hard link's target at the link's output paths.
+// It reads the archive again, since a link's target may not be selected itself.
+func addHardLinks(local string, links map[string][]string, out map[string]entry) error {
+	if len(links) == 0 {
+		return nil
+	}
+	err := readArchive(local, func(e archiveEntry) error {
+		if e.typ != tar.TypeReg {
+			return nil
+		}
+		for _, dst := range links[e.name] {
+			if err := addEntry(out, dst, e.entry); err != nil {
+				return err
+			}
+		}
+		delete(links, e.name)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for target, dsts := range links {
+		return fmt.Errorf("hard link %q: the archive has no file %q", dsts[0], target)
+	}
+	return nil
+}
+
+// mergeSource adds one source's entries to out. A path that leads through a
+// directory symlink of an earlier source is placed at the symlink's target.
+// Sources may share a directory, whose mode and owner are the first one's.
+// Another path given twice is an error, unless replace is set.
+func mergeSource(out, added map[string]entry, replace bool) error {
+	placed := make(map[string]entry, len(added))
+	for _, name := range slices.Sorted(maps.Keys(added)) {
+		e := added[name]
+		dst, err := builder.FollowLinks(name, e.typ == tar.TypeDir, func(p string) (string, bool) {
+			return out[p].link, out[p].typ == tar.TypeSymlink
+		})
+		if err != nil {
+			return err
+		}
+		if dst == "." {
+			continue // a directory placed at a symlink to the root
+		}
+		if prev, ok := out[dst]; ok {
+			if prev.typ == tar.TypeDir && e.typ == tar.TypeDir {
+				continue
+			}
+			if !replace {
+				return fmt.Errorf("duplicate output path %q (set \"replace\" on the later source to replace it)", dst)
+			}
+		}
+		if err := addEntry(placed, dst, e); err != nil {
+			return err
+		}
+	}
+	maps.Copy(out, placed)
 	return nil
 }
 
 // addEntry records e under a normalized output path, rejecting one that escapes
-// the bundle root or collides with a path already added. Sources may share a
-// directory; the first one's mode and owner win.
+// the bundle root or collides with a path already added. Only a directory may be
+// given twice; the first one's mode and owner win.
 func addEntry(out map[string]entry, name string, e entry) error {
 	name = strings.TrimLeft(path.Clean("/"+name), "/")
 	if name == "" || name == "." {

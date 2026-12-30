@@ -60,6 +60,7 @@ Examples:
   qemu-test -append "loglevel=7 quiet" -keep -v ./pkg.test
   qemu-test -qemu.arg "-drive if=none,id=d0,file=disk.img,format=raw" ./pkg.test
   qemu-test -share ./out:/out ./pkg.test
+  qemu-test -rootfs ./alpine-minirootfs.tar.gz ./pkg.test
   qemu-test -overlay ./rootfs -file ./passwd:/etc/passwd ./pkg.test
 `)
 }

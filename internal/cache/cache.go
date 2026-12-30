@@ -19,12 +19,17 @@ import (
 const (
 	KindKernel = "kernel"
 	KindBundle = "bundle"
+	KindRootFS = "rootfs"
 )
 
 // BuiltBundleExt is the suffix of a locally built boot bundle, cached as
 // <sha256(config)>.tgz. It distinguishes one from a downloaded body when
 // enumerating the cache.
 const BuiltBundleExt = ".tgz"
+
+// RootFSExt is the suffix of the directory a downloaded root image is extracted
+// to, cached beside its archive.
+const RootFSExt = ".rootfs"
 
 // InitExt is the suffix of a compiled guest init, cached as <sha256>.init.
 const InitExt = ".init"

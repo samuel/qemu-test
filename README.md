@@ -137,7 +137,7 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-env KEY=VALUE` | | Set an env var for the binary; repeatable (see [Environment variables](#environment-variables)) |
 | `-kernel <path-or-URL>` | | Bare kernel image overriding the arch default; a URL is downloaded and cached (see [Kernels and bundles from a URL](#kernels-and-bundles-from-a-url)). Mutually exclusive with `-bundle` |
 | `-bundle <path-or-URL>` | | Boot bundle (tgz/tar or directory) supplying the kernel plus matching modules, overriding the arch default; a URL is downloaded and cached. Mutually exclusive with `-kernel` |
-| `-refresh` | `false` | Re-validate a URL kernel/bundle (or the default bundle's upstream sources) against the remote; re-download only if changed |
+| `-refresh` | `false` | Re-validate a URL kernel, bundle, or root image (or the default bundle's upstream sources) against the remote; re-download only if changed |
 | `-module <name>` | | Load a kernel module in the guest before the binary runs (dependencies auto-resolved); repeatable. Skipped when the module is built into the kernel; an error when the kernel does not have it |
 | `-smp <n>` | `2` | Guest vCPUs |
 | `-mem <m>` | `1024` | Guest RAM in MB (a bare qemu `-m` value, so `2G` works) |
@@ -147,18 +147,20 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-keep` | `false` | Keep the temp dir and log the qemu command line instead of removing the dir on exit |
 | `-cwd ro\|rw\|none` | `ro` | Share the current directory into the guest at the same path and run the binary there (see [Working directory and shares](#working-directory-and-shares)) |
 | `-share <spec>` | | Share a host dir into the guest, as `hostdir[:guestpath][:ro]`; repeatable |
+| `-rootfs <path-or-URL>` | | Run the binary in a root image: a directory, a tarball, or a disk image (see [Root images](#root-images)) |
+| `-rootfs.mode 9p\|initramfs\|disk\|auto` | `auto` | How the root image reaches the guest. `auto` is `disk` for a disk image and `9p` otherwise |
 | `-file <spec>` | | Copy a host file into the guest's root filesystem, as `hostfile:/guest/path`; repeatable (see [Extra guest files](#extra-guest-files)) |
 | `-overlay <dir>` | | Copy a host dir's contents over the guest's root filesystem; repeatable |
 | `-qemu.device <dev>` | | Add a qemu `-device`; repeatable |
 | `-qemu.arg <arg>` | | Pass a raw argument to qemu; repeatable |
 
-The `test` wrapper takes relative host paths in `-kernel`, `-bundle`, `-share`, `-file`, and
+The `test` wrapper takes relative host paths in `-kernel`, `-bundle`, `-rootfs`, `-share`, `-file`, and
 `-overlay` from the directory you run it in. With `go test -exec` or `QEMU_TEST_FLAGS`, they start
 in each package's directory, where `go test` runs `qemu-test`; use absolute paths there. Paths inside
 `-qemu.arg` and `-qemu.device` always start in the package's directory.
 
 The `test` wrapper accepts the same flags plus `-os <goos>` and `-arch <goarch>`. `-append`,
-`-kernel`, `-file`, and `-overlay` apply only to Linux guests and are rejected for FreeBSD and OpenBSD. `-module` is
+`-kernel`, `-rootfs`, `-file`, and `-overlay` apply only to Linux guests and are rejected for FreeBSD and OpenBSD. `-module` is
 rejected for OpenBSD, which has no loadable kernel modules.
 
 ## Kernels, bundles & modules
@@ -301,7 +303,8 @@ qemu-test cache dir             # print the cache directory path
 ```
 
 `list` reports each item's *kind*: `download` (a bare kernel or a bundle build source),
-`bundle` (a downloaded bundle with its extracted tree), `built` (a bundle built from an arch's
+`bundle` (a downloaded bundle with its extracted tree), `rootfs` (a downloaded root image with its
+extracted tree), `built` (a bundle built from an arch's
 default config), `init` (a compiled guest init), or `orphan` (a leftover with no body). Built
 bundles and inits have no source URL, so clear them by key.
 
@@ -360,10 +363,60 @@ files are lost. The tool logs a warning per share. FreeBSD guests mount shares w
 preloads. OpenBSD has no 9p client, so OpenBSD guests get copies instead (see
 [OpenBSD guests](#openbsd-guests)).
 
+### Root images
+
+By default a Linux guest has only the binary and the kernel's filesystems. `-rootfs` gives it a real
+userspace, with a shell, libraries, and `/etc`:
+
+```sh
+qemu-test -rootfs ./alpine-minirootfs-<version>-aarch64.tar.gz pkg.test
+qemu-test test -rootfs https://example.com/debian-rootfs.tar.xz ./mypkg
+qemu-test -rootfs ./debian.qcow2 pkg.test
+```
+
+The image is a directory, a tar (plain, gzip, xz, or zstd), or a disk image (qcow2, squashfs, ext4, or
+a partitioned raw disk, whose largest partition that mounts is used), as a path or a URL. It must be for
+the guest's architecture. `-rootfs.mode` picks how it reaches the guest:
+
+| Mode | Images | Owner of the files | Notes |
+|------|--------|--------------------|-------|
+| `9p` | directory, tar | the host user that runs `qemu-test` | Uses no guest memory. Slow for programs that read many files |
+| `initramfs` | directory, tar | root | Fast, but the image is copied into guest memory. Best for small images |
+| `disk` | disk image | as in the image | Loads the drivers for ext4 and squashfs. `-module` adds other filesystems |
+
+- **It is not booted.** `qemu-test`'s init still runs as PID 1 and starts only the binary, so no services
+  run, the network is not configured, and the image's kernel is not used.
+- **The image is never changed.** The guest can write anywhere, but the changes stay in its memory.
+- `/dev`, `/proc`, `/run`, `/sys`, and `/tmp` are the guest's own, not the image's. `/tests` and
+  `/test-*.txt` are added.
+- Programs that check who owns a file, such as `sudo` and `sshd`, need the `disk` or `initramfs` mode. The
+  owners recorded in a tar are not kept; only a disk image has its own.
+- A downloaded tar is extracted once, into the cache. A local one is extracted on every run, so extract it
+  yourself and pass the directory to save time. On macOS, two names that differ only in case overwrite each
+  other.
+- A downloaded qcow2 image may not have a backing file, which could name any file on the host.
+- `-file` and `-overlay` files are copied over the image, through its directory symlinks: with `lib` linked
+  to `usr/lib`, `/lib/x` becomes `/usr/lib/x`. Existing directories keep the image's modes.
+
+`qemu-test bundle` can build a root image from several sources, such as a base tarball and your own files:
+
+```json
+{
+  "sources": [
+    {"url": "alpine-minirootfs-<version>-aarch64.tar.gz", "archive": true, "files": {"**": "/"}},
+    {"url": "passwd", "dst": "etc/passwd", "replace": true}
+  ]
+}
+```
+
+```sh
+qemu-test bundle -config root.json -o root.tgz && qemu-test -rootfs root.tgz pkg.test
+```
+
 ### Extra guest files
 
-A Linux guest's root filesystem starts almost empty: there is no `/etc/passwd`, for example. Two flags
-add files to it:
+Without a root image, a Linux guest's root filesystem is almost empty: there is no `/etc/passwd`, for
+example. Two flags add files to it, or to a root image:
 
 ```sh
 qemu-test -file ./passwd:/etc/passwd pkg.test     # one file
@@ -372,7 +425,7 @@ qemu-test -overlay ./rootfs pkg.test              # ./rootfs/etc/hosts becomes /
 
 - Both are repeatable. A later `-overlay` replaces files of an earlier one, and `-file` replaces both.
 - Files keep their modes and belong to root. An overlay may hold directories and symlinks; sockets and
-  devices are skipped. `-file` follows a symlink on the host.
+  devices are skipped. A directory that already exists keeps its mode. `-file` follows a symlink on the host.
 - They are copies in guest memory. The guest can change them, and the host does not see it. For a large
   tree, or one that can be anywhere in the guest, use `-share dir:/path:ro` instead.
 - A file the binary would not see is an error: one in `/dev`, `/proc`, `/run`, `/sys`, `/tmp`, or a
@@ -636,7 +689,12 @@ a selection mode.
 - *Archive* (`"archive": true`): files are selected from the archive via `"files"`, a map of
   **glob → destination**. Globs match the paths inside the archive. A destination that ends in `/`
   is a directory and takes every matching file, directory, and symlink, with its mode and owner.
-  Any other destination is one regular file. Hard links and device files are not copied.
+  Any other destination is one regular file. A hard link becomes a copy of its target, and device files
+  are skipped.
+
+Sources may share a directory, but two that write the same file are an error. `"replace": true` on the
+later source lets it replace files of the earlier ones. A path that leads through a directory symlink of an
+earlier source is placed at the symlink's target.
 
 ### Debian packages
 

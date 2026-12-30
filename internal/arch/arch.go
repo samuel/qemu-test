@@ -28,6 +28,7 @@ type Arch struct {
 	CPU        string   // -cpu value under TCG; "" omits it
 	Console    string   // Linux: kernel console= device, e.g. "ttyS0"; BSD: loader console
 	RNGDevice  string   // virtio-rng qemu device; "" defaults to "virtio-rng-pci"
+	BlkDevice  string   // virtio-blk qemu device for a root disk; "" defaults to "virtio-blk-pci"
 	KernelURL  string   // default bare-kernel URL, downloaded and cached
 	Firmware   string   // firmware blob filename to locate; Linux passes it via -bios, the BSDs as pflash
 	Cmdline    []string // extra kernel -append tokens, merged after console=
@@ -225,6 +226,7 @@ var linuxArches = map[string]Arch{
 		CPU:        "max",            // all TCG-emulable facilities
 		Console:    "ttysclp0",       // SCLP line console; qemu maps it to -serial stdio
 		RNGDevice:  "virtio-rng-ccw", // CCW bus; avoids the zPCI auto-wrap a -pci device triggers
+		BlkDevice:  "virtio-blk-ccw",
 		BundleConfig: &bundler.Config{
 			Sources: []bundler.Source{
 				{

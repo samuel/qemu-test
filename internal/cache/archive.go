@@ -3,7 +3,6 @@ package cache
 import (
 	"archive/tar"
 	"bufio"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"samuelks.com/qemu-test/internal/decompress"
 )
 
 // ExtractArchiveAtomic extracts the boot bundle archivePath into a fresh temp
@@ -41,6 +42,44 @@ func ExtractArchiveAtomic(archivePath, dest, workDir string) error {
 		_ = os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup
 		return err
 	}
+	return replaceDir(tmp, dest)
+}
+
+// ExtractRootFS extracts the root image archivePath, whose contents id
+// identifies, to dest/root and returns that path. An extraction of the same id is
+// kept, since a running guest may be using it. Symlinks are kept as they are, so
+// the host must not follow them.
+func ExtractRootFS(archivePath, dest, workDir, id string) (string, error) {
+	unlock, err := lockExtract(dest)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+
+	root := filepath.Join(dest, "root")
+	if b, err := os.ReadFile(filepath.Join(dest, ".extracted")); err == nil && string(b) == id {
+		return root, nil
+	}
+	tmp, err := os.MkdirTemp(workDir, "extract-*")
+	if err != nil {
+		return "", err
+	}
+	err = os.Mkdir(filepath.Join(tmp, "root"), 0o755)
+	if err == nil {
+		err = ExtractArchive(archivePath, filepath.Join(tmp, "root"))
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(tmp, ".extracted"), []byte(id), 0o644)
+	}
+	if err != nil {
+		_ = os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of the partial extraction
+		return "", err
+	}
+	return root, replaceDir(tmp, dest)
+}
+
+// replaceDir moves the directory tmp to dest, replacing it.
+func replaceDir(tmp, dest string) error {
 	// Rename onto an existing dir fails, so clear any prior extraction first.
 	if err := os.RemoveAll(dest); err != nil {
 		_ = os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup
@@ -98,8 +137,8 @@ func lockExtract(dest string) (func(), error) {
 	}, nil
 }
 
-// ExtractArchive extracts the directories, regular files, and links of a tar or
-// gzip-compressed tar (sniffed by magic) into destDir, keeping modes but not
+// ExtractArchive extracts the directories, regular files, and links of a tar,
+// plain or compressed with gzip, xz, or zstd, into destDir, keeping modes but not
 // owners. Writes go through an os.Root, so no entry name or symlink takes one
 // out of destDir. The symlinks themselves are kept as they are, since a root
 // image has absolute ones: the caller must not follow them on the host.
@@ -115,15 +154,12 @@ func ExtractArchive(archivePath, destDir string) error {
 	}
 	defer f.Close() //nolint:errcheck // read-only handle; close error is non-actionable
 
-	br := bufio.NewReader(f)
-	var src io.Reader = br
-	if magic, _ := br.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
-		gz, err := gzip.NewReader(br)
-		if err != nil {
-			return fmt.Errorf("gzip: %w", err)
-		}
-		defer gz.Close() //nolint:errcheck // read-only decompressor; close error is non-actionable
-		src = gz
+	src, closer, err := decompress.Reader(bufio.NewReader(f))
+	if err != nil {
+		return err
+	}
+	if closer != nil {
+		defer closer.Close() //nolint:errcheck // read-only decompressor; close error is non-actionable
 	}
 
 	tr := tar.NewReader(src)

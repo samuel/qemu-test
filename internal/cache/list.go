@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Entry kinds reported by List, alongside KindBundle.
+// Entry kinds reported by List, alongside KindBundle and KindRootFS.
 const (
 	KindBuilt    = "built"    // a bundle built locally from an arch's BundleConfig
 	KindInit     = "init"     // a compiled guest init
@@ -18,12 +18,12 @@ const (
 )
 
 // Entry is one logical cached artifact, grouping the files that share a cache
-// key: a downloaded body with its .json sidecar and optional .d extraction dir,
+// key: a downloaded body with its .json sidecar and optional .d (bundle) or .rootfs extraction dir,
 // a locally built bundle (.tgz), or a compiled guest init (.init).
 type Entry struct {
 	Key       string    // sha256 of the source URL, a built bundle's config, or an init's arch + source
 	URL       string    // source URL from the sidecar; "" for built bundles, inits, and orphans
-	Kind      string    // KindBundle | KindBuilt | KindInit | KindDownload | KindOrphan
+	Kind      string    // KindBundle | KindRootFS | KindBuilt | KindInit | KindDownload | KindOrphan
 	FetchedAt time.Time // from the sidecar; zero when unknown
 	Size      int64     // total on-disk bytes
 	Paths     []string  // every path the entry owns, so it can be removed wholesale
@@ -33,6 +33,7 @@ type Entry struct {
 type acc struct {
 	hasBody    bool
 	hasExtract bool
+	hasRootFS  bool
 	hasTGZ     bool
 	hasInit    bool
 	size       int64
@@ -76,6 +77,9 @@ func List(cacheDir string) ([]Entry, error) {
 			a.size += fileSize(full)
 		case "extract":
 			a.hasExtract = true
+			a.size += dirSize(full)
+		case "rootfs":
+			a.hasRootFS = true
 			a.size += dirSize(full)
 		case "tgz":
 			a.hasTGZ = true
@@ -154,6 +158,8 @@ func classify(name string, isDir bool) (key, role string) {
 		return strings.TrimSuffix(name, ".json"), "sidecar"
 	case isDir && strings.HasSuffix(name, ".d"):
 		return strings.TrimSuffix(name, ".d"), "extract"
+	case isDir && strings.HasSuffix(name, RootFSExt):
+		return strings.TrimSuffix(name, RootFSExt), "rootfs"
 	case strings.HasSuffix(name, BuiltBundleExt):
 		return strings.TrimSuffix(name, BuiltBundleExt), "tgz"
 	case strings.HasSuffix(name, InitExt):
@@ -172,6 +178,8 @@ func kindOf(a *acc) string {
 		return KindBuilt
 	case a.hasInit:
 		return KindInit
+	case a.hasBody && a.hasRootFS:
+		return KindRootFS
 	case a.hasBody && a.hasExtract:
 		return KindBundle
 	case a.hasBody:

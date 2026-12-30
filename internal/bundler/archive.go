@@ -3,7 +3,6 @@ package bundler
 import (
 	"archive/tar"
 	"bufio"
-	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
@@ -11,9 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/klauspost/compress/zstd"
-	"github.com/ulikunitz/xz"
 	"samuelks.com/qemu-test/internal/cpio"
+	"samuelks.com/qemu-test/internal/decompress"
 )
 
 // modeTypeMask isolates the file-type bits (S_IFMT) of a cpio record's mode.
@@ -25,16 +23,17 @@ const maxLinkLen = 4096
 // arMagic is the global header of an ar archive, which a Debian .deb is.
 const arMagic = "!<arch>\n"
 
-// archiveEntry is one directory, regular file, or symlink read out of an input
-// archive.
+// archiveEntry is one directory, regular file, symlink, or tar hard link read out
+// of an input archive. A hard link has the type tar.TypeLink, which entry does not
+// otherwise have, and the normalized name of its target in link.
 type archiveEntry struct {
 	name string // normalized name (no leading "./" or "/")
 	entry
 }
 
-// readArchive reads the directories, regular files, and symlinks from the
-// archive at path, calling fn for each. The archive's root directory and other
-// file types, including tar hard links, are skipped. The archive may be a newc cpio, a tar, or a Debian .deb, optionally
+// readArchive reads the directories, regular files, and links from the archive at
+// path, calling fn for each. The archive's root directory and other file types are
+// skipped. The archive may be a newc cpio, a tar, or a Debian .deb, optionally
 // gzip/xz/zstd-compressed; the format is detected by magic, not extension.
 func readArchive(path string, fn func(archiveEntry) error) error {
 	f, err := os.Open(path)
@@ -53,7 +52,7 @@ func readArchiveStream(r *bufio.Reader, fn func(archiveEntry) error) error {
 		return readDeb(r, fn)
 	}
 
-	src, closer, err := decompress(r)
+	src, closer, err := decompress.Reader(r)
 	if err != nil {
 		return err
 	}
@@ -71,35 +70,6 @@ func readArchiveStream(r *bufio.Reader, fn func(archiveEntry) error) error {
 		return readCPIO(sb, fn)
 	}
 	return readTar(sb, fn)
-}
-
-// decompress wraps r in a gzip, xz, or zstd decompressor chosen by magic,
-// returning it plus an optional Closer releasing its resources. An uncompressed
-// stream is returned unchanged.
-func decompress(r *bufio.Reader) (io.Reader, io.Closer, error) {
-	switch m, _ := r.Peek(6); {
-	case len(m) >= 2 && m[0] == 0x1f && m[1] == 0x8b:
-		gz, err := gzip.NewReader(r)
-		if err != nil {
-			return nil, nil, fmt.Errorf("gzip: %w", err)
-		}
-		return gz, gz, nil
-	case len(m) >= 6 && m[0] == 0xfd && string(m[1:6]) == "7zXZ\x00":
-		xr, err := xz.NewReader(r)
-		if err != nil {
-			return nil, nil, fmt.Errorf("xz: %w", err)
-		}
-		return xr, nil, nil // ulikunitz/xz readers hold no resources to close
-	case len(m) >= 4 && m[0] == 0x28 && m[1] == 0xb5 && m[2] == 0x2f && m[3] == 0xfd:
-		zr, err := zstd.NewReader(r)
-		if err != nil {
-			return nil, nil, fmt.Errorf("zstd: %w", err)
-		}
-		rc := zr.IOReadCloser() // Close releases the decoder's goroutines
-		return rc, rc, nil
-	default:
-		return r, nil, nil
-	}
 }
 
 // readDeb reads the data.tar member of a .deb (an ar archive), which holds the
@@ -212,6 +182,8 @@ func readTar(r io.Reader, fn func(archiveEntry) error) error {
 			}
 		case tar.TypeSymlink:
 			e.link = hdr.Linkname
+		case tar.TypeLink:
+			e.link = cpio.Normalize(hdr.Linkname)
 		default:
 			continue
 		}

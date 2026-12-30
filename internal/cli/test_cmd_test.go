@@ -40,13 +40,13 @@ func TestAbsPathFlags(t *testing.T) {
 	vm.register(fs)
 	args := []string{
 		"-keep", "-bundle", "./boot", "--kernel=vmlinuz", "-kernel", "https://example.com/vmlinuz",
-		"-overlay", "../rootfs", "-overlay=/abs",
+		"-rootfs", "root.tgz", "-overlay", "../rootfs", "-overlay=/abs",
 		"-share", "out", "-share", "./out:/out:ro", "-share=/abs:/out",
 		"-file", "a:b:/etc/x", "-env", "bundle=./boot", "-cwd", "ro", "-v",
 	}
 	want := []string{
 		"-keep", "-bundle", "/work/dir/boot", "--kernel=/work/dir/vmlinuz", "-kernel", "https://example.com/vmlinuz",
-		"-overlay", "/work/rootfs", "-overlay=/abs",
+		"-rootfs", "/work/dir/root.tgz", "-overlay", "/work/rootfs", "-overlay=/abs",
 		"-share", "/work/dir/out", "-share", "/work/dir/out:/out:ro", "-share=/abs:/out",
 		"-file", "/work/dir/a:b:/etc/x", "-env", "bundle=./boot", "-cwd", "ro", "-v",
 	}

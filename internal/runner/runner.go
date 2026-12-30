@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -39,7 +40,9 @@ type Options struct {
 	Arch           arch.Arch
 	KernelOverride string
 	BundleOverride string        // -bundle path or URL (kernel + modules + dtb)
-	Refresh        bool          // re-validate a URL kernel or bundle against the remote
+	Refresh        bool          // re-validate a URL kernel, bundle, or root image against the remote
+	RootFS         string        // -rootfs path or URL; "" leaves the guest its bare initramfs
+	RootFSMode     string        // how the root image reaches the guest (RootFSAuto, ...)
 	Modules        []string      // kernel modules to load in the guest before the binary runs
 	Mem            string        // guest RAM (-mem), used for the module-size guardrail
 	Binary         string        // host path of the executable to run in the guest
@@ -175,6 +178,17 @@ func Run(ctx context.Context, o Options) (int, error) {
 		return 0, err
 	}
 
+	var root guestRoot
+	if o.RootFS != "" {
+		fs, err := boot.ResolveRootFS(ctx, o.RootFS, o.Refresh, tempPath)
+		if err != nil {
+			return 0, err
+		}
+		if root, err = newGuestRoot(fs, o.RootFSMode); err != nil {
+			return 0, err
+		}
+	}
+
 	shares := normalizeShares(o.Shares)
 	config := map[string]string{
 		"test-args.txt": strings.Join(o.Args, "\n"),
@@ -213,10 +227,11 @@ func Run(ctx context.Context, o Options) (int, error) {
 			return 0, err
 		}
 	default:
-		if bc.InitrdPath, err = writeLinuxInitramfs(tempPath, o, env, shares, initBin, config); err != nil {
+		if bc.InitrdPath, err = writeLinuxInitramfs(tempPath, o, env, root, shares, initBin, config); err != nil {
 			return 0, err
 		}
 		bc.KernelPath, bc.DTBPath = env.KernelPath, env.DTBPath
+		shareArgs = append(shareArgs, root.qemuArgs(a)...)
 	}
 	qemuArgs := slices.Concat(o.QEMUArgs, shareArgs, a.BootArgs(bc))
 	slog.Debug("Running qemu", "binary", a.QEMUBinary, "args", qemuArgs)
@@ -578,8 +593,9 @@ func initKey(target builder.Target, efs embed.FS) (string, error) {
 
 // writeLinuxInitramfs builds the Linux initramfs in dir and returns its path: init,
 // the binary as /tests, the config files, the requested kernel modules with
-// test-modules.txt listing them in load order, and the -overlay and -file files.
-func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, initBin []byte, config map[string]string) (string, error) {
+// test-modules.txt listing them in load order, the -overlay and -file files, and a
+// root image's tree in the initramfs mode.
+func writeLinuxInitramfs(dir string, o Options, env boot.Env, root guestRoot, shares []Share, initBin []byte, config map[string]string) (string, error) {
 	// BootArgs always attaches a virtio-rng device; its driver feeds the guest
 	// entropy pool.
 	optional := []string{"virtio_rng"}
@@ -588,6 +604,11 @@ func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, in
 		// the filesystem and its virtio transport are loaded. The resolver pulls in
 		// their dependencies and skips them where 9p is built in or missing.
 		optional = append(optional, "9p", "9pnet_virtio")
+	}
+	for _, m := range root.modules() {
+		if !slices.Contains(optional, m) {
+			optional = append(optional, m)
+		}
 	}
 	files := []builder.Entry{
 		{Name: "init", Data: initBin, Mode: 0o755},
@@ -607,12 +628,27 @@ func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, in
 	files = append(files, mods...)
 	files = append(files, builder.Entry{Name: "test-modules.txt", Data: []byte(strings.Join(modNames, "\n")), Mode: 0o644})
 
-	extra, err := guestFiles(o.Overlays, o.Files)
+	if root.switches() {
+		files = append(files, builder.Entry{Name: rootConfig, Data: []byte(root.config()), Mode: 0o644})
+	}
+
+	var image []builder.Entry
+	if root.mode == RootFSInitramfs {
+		if image, err = imageEntries(root.Dir, files); err != nil {
+			return "", err
+		}
+	}
+	extra, err := guestFiles(image, o.Overlays, o.Files)
 	if err != nil {
 		return "", err
 	}
 	if err := checkGuestFiles(extra, files, shares); err != nil {
 		return "", err
+	}
+	if root.switches() {
+		for i := range extra {
+			extra[i].Name = path.Join(extraDir, extra[i].Name)
+		}
 	}
 	var total int64
 	for _, e := range slices.Concat(mods, extra) {

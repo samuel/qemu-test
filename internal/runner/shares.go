@@ -52,13 +52,15 @@ func shareQEMUArgs(shares []Share) []string {
 // to the host user with their real modes. The mapped models would keep guest
 // ownership, but on a Linux host they cannot follow the host's symlinks.
 func fsdevArgs(tag, hostPath string, readOnly bool) []string {
-	// qemu option values escape a literal comma by doubling it.
-	fsdev := "local,id=" + tag + ",path=" + strings.ReplaceAll(hostPath, ",", ",,") + ",security_model=none"
+	fsdev := "local,id=" + tag + ",path=" + escapeOpt(hostPath) + ",security_model=none"
 	if readOnly {
 		fsdev += ",readonly=on"
 	}
 	return []string{"-fsdev", fsdev, "-device", "virtio-9p-pci,fsdev=" + tag + ",mount_tag=" + tag}
 }
+
+// escapeOpt escapes a qemu option value, in which a literal comma is doubled.
+func escapeOpt(v string) string { return strings.ReplaceAll(v, ",", ",,") }
 
 // shareList renders test-shares.txt for the guest init: one
 // "tag<TAB>guest path<TAB>ro|rw" line per share, in mount order.

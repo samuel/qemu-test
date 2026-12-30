@@ -66,6 +66,8 @@ type vmFlags struct {
 	overlays    MultiStringFlag
 	kernel      string
 	bundle      string
+	rootfs      string
+	rootfsMode  string
 	refresh     bool
 	verbose     bool
 	smp         int
@@ -87,7 +89,9 @@ func (v *vmFlags) register(fs *flag.FlagSet) {
 	fs.Var(&v.overlays, "overlay", "Host dir whose contents are copied over the guest's root filesystem (repeatable); a later one replaces files of an earlier one, and -file replaces both. Linux guests only")
 	fs.StringVar(&v.kernel, "kernel", "", "Path or http(s) URL of a bare kernel image, overriding the arch default; URLs are downloaded and cached. Mutually exclusive with -bundle")
 	fs.StringVar(&v.bundle, "bundle", "", "Path or http(s) URL of a boot bundle (tgz/tar or directory) supplying the kernel plus its matching modules, overriding the arch default; URLs are downloaded, cached, and extracted. Mutually exclusive with -kernel")
-	fs.BoolVar(&v.refresh, "refresh", false, "Re-validate a URL kernel or bundle, or the default bundle's upstream sources, against the remote (conditional GET) and re-download if changed")
+	fs.StringVar(&v.rootfs, "rootfs", "", "Path or http(s) URL of a root image to run the binary in: a directory, a tarball, or a disk image (qcow2, squashfs, ext4, or partitioned). The guest's changes are discarded. URLs are downloaded and cached. Linux guests only")
+	fs.StringVar(&v.rootfsMode, "rootfs.mode", runner.RootFSAuto, "How the root image reaches the guest: 9p (a directory or tarball, shared), initramfs (a directory or tarball, copied into guest memory), disk (a disk image), or auto (disk for a disk image, else 9p)")
+	fs.BoolVar(&v.refresh, "refresh", false, "Re-validate a URL kernel, bundle, or root image, or the default bundle's upstream sources, against the remote (conditional GET) and re-download if changed")
 	fs.BoolVar(&v.verbose, "v", false, "Enable verbose (debug) output")
 	fs.IntVar(&v.smp, "smp", 2, "Number of guest vCPUs")
 	fs.StringVar(&v.mem, "mem", "1024", "Guest RAM in MB (a bare -m value, so a qemu suffix like \"2G\" also works)")
@@ -111,6 +115,9 @@ func (v *vmFlags) validate() error {
 	if err := runner.ValidateAccel(v.accel); err != nil {
 		return err
 	}
+	if err := runner.ValidateRootFSMode(v.rootfsMode); err != nil {
+		return err
+	}
 	switch v.cwd {
 	case cwdReadOnly, cwdReadWrite, cwdNone:
 	default:
@@ -129,6 +136,8 @@ func (v *vmFlags) validateGuest(goos string) error {
 		return fmt.Errorf("-append is not supported for %s guests", goos)
 	case v.kernel != "":
 		return fmt.Errorf("-kernel takes a Linux kernel; use -bundle for %s guests", goos)
+	case v.rootfs != "":
+		return fmt.Errorf("-rootfs is not supported for %s guests", goos)
 	case len(v.files) != 0:
 		return fmt.Errorf("-file is not supported for %s guests", goos)
 	case len(v.overlays) != 0:
@@ -250,6 +259,8 @@ func runCommand(args []string, embedFiles embed.FS) int {
 		KernelOverride: vm.kernel,
 		BundleOverride: vm.bundle,
 		Refresh:        vm.refresh,
+		RootFS:         vm.rootfs,
+		RootFSMode:     vm.rootfsMode,
 		Modules:        vm.modules,
 		Mem:            vm.mem,
 		Binary:         binary,

@@ -26,8 +26,9 @@ type Source struct {
 	FreeBSD *FreeBSDPkgRef    `json:"freebsd,omitempty"` // resolve URL from a FreeBSD pkgbase index
 	OpenBSD *OpenBSDSetRef    `json:"openbsd,omitempty"` // resolve URL and digest from the newest OpenBSD release
 	Archive bool              `json:"archive,omitempty"`
-	Dst     string            `json:"dst,omitempty"`   // output path for a plain file
-	Files   map[string]string `json:"files,omitempty"` // glob -> dst, archive sources only
+	Dst     string            `json:"dst,omitempty"`     // output path for a plain file
+	Files   map[string]string `json:"files,omitempty"`   // glob -> dst, archive sources only
+	Replace bool              `json:"replace,omitempty"` // replace files of earlier sources instead of failing
 }
 
 // DebianRef resolves a source URL from a Debian repository's "Packages" index

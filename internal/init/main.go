@@ -112,6 +112,11 @@ func runBinary() (int, error) {
 		return 0, fmt.Errorf("load modules: %w", err)
 	}
 
+	// After loadModules, which registers the image's filesystem and disk drivers.
+	if err := switchRoot(); err != nil {
+		return 0, fmt.Errorf("root image: %w", err)
+	}
+
 	// After loadModules: the default bundles build 9p as modules, so the shares
 	// cannot mount until they are loaded.
 	if err := mountShares(); err != nil {

@@ -144,7 +144,7 @@ func absPathFlags(fs *flag.FlagSet, args []string, dir string) []string {
 func absPathValue(name, value, dir string) string {
 	host, rest := value, ""
 	switch name {
-	case "kernel", "bundle":
+	case "kernel", "bundle", "rootfs":
 		if cache.IsHTTPURL(value) {
 			return value
 		}

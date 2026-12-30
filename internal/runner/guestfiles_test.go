@@ -25,7 +25,7 @@ func TestGuestFiles(t *testing.T) {
 	if err := os.Symlink("file", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	got, err := guestFiles(
+	got, err := guestFiles(nil,
 		[]string{filepath.Join(dir, "one"), filepath.Join(dir, "two")},
 		[]GuestFile{
 			{HostPath: filepath.Join(dir, "one/etc/a"), GuestPath: "/bin/x"},
@@ -56,7 +56,7 @@ func TestGuestFiles(t *testing.T) {
 		t.Errorf("missing entries: %v", want)
 	}
 
-	if _, err := guestFiles([]string{filepath.Join(dir, "none")}, nil); err == nil || !strings.Contains(err.Error(), "-overlay") {
+	if _, err := guestFiles(nil, []string{filepath.Join(dir, "none")}, nil); err == nil || !strings.Contains(err.Error(), "-overlay") {
 		t.Errorf("missing overlay: error = %v, want one naming -overlay", err)
 	}
 }

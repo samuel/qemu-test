@@ -63,6 +63,12 @@ func TestListGroupsAndIgnoresTransient(t *testing.T) {
 	bundleKey := writeBody(t, dir, "https://example.com/boot.tgz", 200, now.Add(-1*time.Hour))
 	writeExtract(t, dir, bundleKey, 500)
 
+	// A downloaded root image: body + sidecar + extraction dir.
+	rootKey := writeBody(t, dir, "https://example.com/root.tgz", 200, now.Add(-3*time.Hour))
+	if err := os.Mkdir(filepath.Join(dir, rootKey+RootFSExt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	// A locally built bundle: <key>.tgz, no sidecar.
 	builtKey := CacheKey(`{"sources":[]}`)
 	if err := os.WriteFile(filepath.Join(dir, builtKey+BuiltBundleExt), make([]byte, 300), 0o644); err != nil {
@@ -86,8 +92,8 @@ func TestListGroupsAndIgnoresTransient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 4 {
-		t.Fatalf("got %d entries, want 4: %+v", len(entries), entries)
+	if len(entries) != 5 {
+		t.Fatalf("got %d entries, want 5: %+v", len(entries), entries)
 	}
 
 	// Newest-fetched first; entries with no fetch time sort last.
@@ -112,6 +118,10 @@ func TestListGroupsAndIgnoresTransient(t *testing.T) {
 	}
 	if bundle.Size < 700 { // 200 body + 500 extracted file + sidecar JSON
 		t.Errorf("bundle size = %d, want >= 700", bundle.Size)
+	}
+
+	if root, _ := findEntry(entries, rootKey); root.Kind != KindRootFS || len(root.Paths) != 3 {
+		t.Errorf("root image kind = %q with paths %v, want %q with 3 paths", root.Kind, root.Paths, KindRootFS)
 	}
 
 	built, _ := findEntry(entries, builtKey)

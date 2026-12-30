@@ -145,7 +145,8 @@ func BuildInitramfs(out io.Writer, layers ...[]Entry) error {
 }
 
 // MergeLayers merges layers of entries into one, sorted by name. An entry
-// replaces one of the same path in an earlier layer; a path given twice in one
+// replaces one of the same path in an earlier layer, except that a directory keeps
+// the mode of the first; a path given twice in one
 // layer is an error. A path that leads through a directory symlink of an earlier
 // layer is placed at the symlink's target: with lib -> usr/lib, lib/x becomes
 // usr/lib/x. The names of the result are these final paths.
@@ -171,7 +172,10 @@ func mergeLayers(layers [][]Entry) (map[string]Entry, error) {
 			if !fs.ValidPath(name) || name == "." {
 				return nil, fmt.Errorf("invalid initramfs path %q", e.Name)
 			}
-			name, err := followLinks(merged, name, e.Mode.IsDir())
+			name, err := FollowLinks(name, e.Mode.IsDir(), func(p string) (string, bool) {
+				e, ok := merged[p]
+				return e.Link, ok && e.Mode.Type() == fs.ModeSymlink
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -182,6 +186,9 @@ func mergeLayers(layers [][]Entry) (map[string]Entry, error) {
 				return nil, fmt.Errorf("duplicate initramfs path %q", name)
 			}
 			e.Name = name
+			if prev, ok := merged[name]; ok && prev.Mode.IsDir() && e.Mode.IsDir() {
+				e = prev
+			}
 			placed[name] = e
 		}
 		maps.Copy(merged, placed)
@@ -192,9 +199,11 @@ func mergeLayers(layers [][]Entry) (map[string]Entry, error) {
 // maxLinks is how many symlinks a path may lead through, as in Linux.
 const maxLinks = 40
 
-// followLinks resolves the symlinks of tree that name leads through, taking the
-// tree's root as /. The last element is followed only when followLast is set.
-func followLinks(tree map[string]Entry, name string, followLast bool) (string, error) {
+// FollowLinks resolves the symlinks that name, a slash-separated path relative to
+// a tree's root, leads through, and returns the final path, "." for the root.
+// readlink returns the target of a path that is a symlink in the tree. The last
+// element is followed only when followLast is set.
+func FollowLinks(name string, followLast bool, readlink func(string) (string, bool)) (string, error) {
 	cur := "."
 	rest := strings.Split(name, "/")
 	for links := 0; len(rest) > 0; {
@@ -205,18 +214,18 @@ func followLinks(tree map[string]Entry, name string, followLast bool) (string, e
 			continue
 		}
 		next := path.Join(cur, elem)
-		e, ok := tree[next]
-		if !ok || e.Mode.Type() != fs.ModeSymlink || (len(rest) == 0 && !followLast) {
+		link, ok := readlink(next)
+		if !ok || (len(rest) == 0 && !followLast) {
 			cur = next
 			continue
 		}
 		if links++; links > maxLinks {
-			return "", fmt.Errorf("initramfs path %q leads through too many symlinks", name)
+			return "", fmt.Errorf("path %q leads through too many symlinks", name)
 		}
-		if path.IsAbs(e.Link) {
+		if path.IsAbs(link) {
 			cur = "."
 		}
-		rest = append(strings.Split(e.Link, "/"), rest...)
+		rest = append(strings.Split(link, "/"), rest...)
 	}
 	return cur, nil
 }

@@ -73,6 +73,8 @@ is appended under it. A "." segment in the glob is a keep-anchor (rsync -R):
 only the part matched after it is kept, dropping everything before it, e.g.
 "usr/lib/modules/*/./**" drops the version dir. http(s) URLs are downloaded and
 cached; any other url value is read from the local filesystem.
+Two sources that write the same file are an error, unless the later one has
+"replace": true.
 
 Flags:
 `)

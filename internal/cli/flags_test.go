@@ -56,6 +56,7 @@ func TestValidateGuest(t *testing.T) {
 		{"freebsd -kernel", vmFlags{kernel: "k"}, "freebsd", "-kernel"},
 		{"freebsd -file", vmFlags{files: MultiStringFlag{"a:/a"}}, "freebsd", "-file"},
 		{"openbsd -overlay", vmFlags{overlays: MultiStringFlag{"d"}}, "openbsd", "-overlay"},
+		{"freebsd -rootfs", vmFlags{rootfs: "r"}, "freebsd", "-rootfs"},
 		{"openbsd plain", vmFlags{bundle: "b"}, "openbsd", ""},
 		{"openbsd -module", vmFlags{modules: MultiStringFlag{"x"}}, "openbsd", "-module"},
 		{"openbsd -append", vmFlags{cmdline: "quiet"}, "openbsd", "-append"},
