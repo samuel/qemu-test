@@ -70,7 +70,7 @@ func TestResolveModulesDependencyOrder(t *testing.T) {
 		"kernel/drivers/usb/core/usbcore.ko":  "",
 	}, nil)
 
-	load, skipped, err := Resolve(dir, []string{"xhci_pci"})
+	load, skipped, err := Resolve(dir, []string{"xhci_pci"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestResolveModulesNameNormalization(t *testing.T) {
 		"kernel/drivers/usb/host/xhci-hcd.ko": "",
 	}, nil)
 	// The on-disk file uses a hyphen; the request uses an underscore.
-	load, _, err := Resolve(dir, []string{"xhci_hcd"})
+	load, _, err := Resolve(dir, []string{"xhci_hcd"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestResolveModulesBuiltinSkipped(t *testing.T) {
 	}, []string{"kernel/drivers/usb/host/xhci-hcd.ko"})
 
 	// xhci_hcd is listed in modules.builtin but has no .ko: presumed built in.
-	load, skipped, err := Resolve(dir, []string{"xhci_hcd"})
+	load, skipped, err := Resolve(dir, []string{"xhci_hcd"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -116,26 +116,65 @@ func TestResolveModulesBuiltinSkipped(t *testing.T) {
 	}
 }
 
-func TestResolveModulesUnknownSkipped(t *testing.T) {
-	dir := writeModuleTree(t, map[string]string{
-		"kernel/drivers/usb/core/usbcore.ko": "",
-	}, nil)
-	// An unknown module is not an error under the hybrid policy: it's skipped.
-	load, skipped, err := Resolve(dir, []string{"does_not_exist"})
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
+func TestResolveModulesNotFound(t *testing.T) {
+	const usbcore = "kernel/drivers/usb/core/usbcore.ko"
+	tests := []struct {
+		name     string
+		builtin  []string // nil writes no modules.builtin
+		names    []string
+		optional []string
+		skipped  []string
+		wantErr  string
+	}{
+		{
+			name:    "missing",
+			builtin: []string{"kernel/fs/ext4/ext4.ko"},
+			names:   []string{"usbcore", "nope-a", "ext4", "nope_b"},
+			wantErr: "nope-a, nope_b",
+		},
+		{
+			name:    "built-in modules unknown",
+			names:   []string{"nope"},
+			skipped: []string{"nope"},
+		},
+		{
+			name:     "optional",
+			builtin:  []string{"kernel/fs/ext4/ext4.ko"},
+			names:    []string{"usbcore"},
+			optional: []string{"9p"},
+			skipped:  []string{"9p"},
+		},
+		{
+			name:     "optional and requested",
+			builtin:  []string{"kernel/fs/ext4/ext4.ko"},
+			names:    []string{"9p"},
+			optional: []string{"9p"},
+			wantErr:  "9p",
+		},
 	}
-	if len(load) != 0 {
-		t.Fatalf("load = %v, want none", bases(load))
-	}
-	if !slices.Equal(skipped, []string{"does_not_exist"}) {
-		t.Fatalf("skipped = %v, want [does_not_exist]", skipped)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeModuleTree(t, map[string]string{usbcore: ""}, tt.builtin)
+			_, skipped, err := Resolve(dir, tt.names, tt.optional)
+			if tt.wantErr != "" {
+				if err == nil || !strings.HasSuffix(err.Error(), ": "+tt.wantErr) {
+					t.Fatalf("error = %v, want one naming %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if !slices.Equal(skipped, tt.skipped) {
+				t.Fatalf("skipped = %v, want %v", skipped, tt.skipped)
+			}
+		})
 	}
 }
 
 func TestResolveModulesNoTree(t *testing.T) {
-	// No modules tree (bare kernel): every request is presumed built in.
-	load, skipped, err := Resolve("", []string{"xhci_pci", "foo"})
+	// No modules tree (bare kernel): whether the kernel has them is not known.
+	load, skipped, err := Resolve("", []string{"xhci_pci", "foo"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -151,7 +190,7 @@ func TestResolveModulesCompressedFlag(t *testing.T) {
 	dir := writeModuleTree(t, map[string]string{
 		"kernel/drivers/usb/core/usbcore.ko.xz": "",
 	}, nil)
-	load, _, err := Resolve(dir, []string{"usbcore"})
+	load, _, err := Resolve(dir, []string{"usbcore"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -298,7 +337,7 @@ func TestResolveModulesNoModulesDepFromModinfo(t *testing.T) {
 	writeFakeKo(t, filepath.Join(dir, "kernel/drivers/usb/host/xhci-hcd.ko"), []string{"usbcore"})
 	writeFakeKo(t, filepath.Join(dir, "kernel/drivers/usb/core/usbcore.ko"), nil)
 
-	load, skipped, err := Resolve(dir, []string{"xhci_pci"})
+	load, skipped, err := Resolve(dir, []string{"xhci_pci"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -323,7 +362,7 @@ func TestResolveModulesNoModulesDepDegrade(t *testing.T) {
 	if err := os.WriteFile(ko, []byte("not an elf file"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	load, _, err := Resolve(dir, []string{"usbcore"})
+	load, _, err := Resolve(dir, []string{"usbcore"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -359,7 +398,7 @@ func TestResolveModulesNoModulesDepFromModinfoXz(t *testing.T) {
 	writeFakeKo(t, filepath.Join(dir, "kernel/drivers/usb/host/xhci-hcd.ko.xz"), []string{"usbcore"})
 	writeFakeKo(t, filepath.Join(dir, "kernel/drivers/usb/core/usbcore.ko.xz"), nil)
 
-	load, skipped, err := Resolve(dir, []string{"xhci_pci"})
+	load, skipped, err := Resolve(dir, []string{"xhci_pci"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -509,7 +548,7 @@ func TestResolveModulesFromModulesDepBin(t *testing.T) {
 		"xhci_hcd": "kernel/drivers/usb/host/xhci-hcd.ko: kernel/drivers/usb/core/usbcore.ko",
 		"xhci_pci": "kernel/drivers/usb/host/xhci-pci.ko: kernel/drivers/usb/host/xhci-hcd.ko kernel/drivers/usb/core/usbcore.ko",
 	})
-	load, skipped, err := Resolve(dir, []string{"xhci_pci"})
+	load, skipped, err := Resolve(dir, []string{"xhci_pci"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
@@ -526,7 +565,7 @@ func TestResolveModulesBuiltinBinSkipped(t *testing.T) {
 	dir := t.TempDir()
 	mkKo(t, dir, "kernel/usbcore.ko") // a .ko so the tree is recognized
 	writeKmodIndex(t, filepath.Join(dir, "modules.builtin.bin"), map[string]string{"xhci_pci": ""})
-	load, skipped, err := Resolve(dir, []string{"xhci_pci"})
+	load, skipped, err := Resolve(dir, []string{"xhci_pci"}, nil)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}

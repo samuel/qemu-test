@@ -468,13 +468,13 @@ func copyEmbedFS(out *os.Root, efs embed.FS) error {
 // basename, returning the in-guest names in dependency order. Flat at the root
 // because BuildInitramfs emits only regular files and the kernel's unpacker does
 // not create parent dirs; modules.Resolve guarantees unique basenames.
-func addModules(names []string, mem, modulesDir string, extraFiles map[string]io.Reader) ([]string, error) {
-	load, skipped, err := modules.Resolve(modulesDir, names)
+func addModules(names, optional []string, mem, modulesDir string, extraFiles map[string]io.Reader) ([]string, error) {
+	load, skipped, err := modules.Resolve(modulesDir, names, optional)
 	if err != nil {
 		return nil, err
 	}
 	if len(skipped) != 0 {
-		slog.Debug("modules presumed built in (not loaded)", "modules", skipped)
+		slog.Debug("modules not loaded", "modules", skipped)
 	}
 	var guestNames []string
 	var total int64
@@ -618,19 +618,21 @@ func initKey(target builder.Target, efs embed.FS) (string, error) {
 // the binary as /tests, the config files, and the requested kernel modules with
 // test-modules.txt listing them in load order.
 func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, initBin []byte, bin io.Reader, config map[string]string) (string, error) {
-	moduleNames := o.Modules
+	// BootArgs always attaches a virtio-rng device; its driver feeds the guest
+	// entropy pool.
+	optional := []string{"virtio_rng"}
 	if len(shares) != 0 {
 		// The default bundles build 9p as modules, so a share cannot mount until
 		// the filesystem and its virtio transport are loaded. The resolver pulls in
-		// their dependencies and skips them where 9p is built in.
-		moduleNames = append(slices.Clone(moduleNames), "9p", "9pnet_virtio")
+		// their dependencies and skips them where 9p is built in or missing.
+		optional = append(optional, "9p", "9pnet_virtio")
 	}
 	extraFiles := make(map[string]io.Reader, len(config)+1)
 	for name, data := range config {
 		extraFiles[name] = strings.NewReader(data)
 	}
 	// In-guest .ko paths in dependency order, loaded before the binary runs.
-	modPaths, err := addModules(moduleNames, o.Mem, env.ModulesPath, extraFiles)
+	modPaths, err := addModules(o.Modules, optional, o.Mem, env.ModulesPath, extraFiles)
 	if err != nil {
 		return "", err
 	}

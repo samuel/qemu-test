@@ -53,7 +53,7 @@ func writeFreeBSDDisk(dir string, a arch.Arch, env boot.Env, initBin []byte, o O
 	config["test-modules.txt"] = ""
 	if len(o.Modules) != 0 {
 		if env.ModulesPath == "" {
-			slog.Debug("bundle has no modules directory; modules presumed built in (not loaded)", "modules", o.Modules)
+			slog.Warn("cannot tell whether the kernel has the requested modules: the bundle has no modules directory", "modules", o.Modules)
 		} else {
 			config["test-modules.txt"] = strings.Join(o.Modules, "\n")
 			modArgs = fsdevArgs(modulesTag, env.ModulesPath, true)

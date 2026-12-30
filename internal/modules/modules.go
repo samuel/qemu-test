@@ -30,14 +30,25 @@ type Module struct {
 }
 
 // Resolve turns the requested module names into the ordered set of .ko files to
-// load from the modules tree at modulesDir. It mirrors modprobe's "load if
-// available" behavior: a module with a matching .ko is loaded along with its
-// dependency closure; one absent from the tree is presumed built in and returned
-// in skipped. modulesDir == "" presumes every request is built in.
-func Resolve(modulesDir string, names []string) (load []Module, skipped []string, err error) {
+// load from the modules tree at modulesDir. A module with a matching .ko is
+// loaded along with its dependency closure; one built into the kernel is
+// returned in skipped. It is an error if the kernel has no such module. Without
+// a modules tree (modulesDir == "") or a modules.builtin list that cannot be
+// told, so the module is skipped with a warning.
+//
+// The modules in optional are loaded where available and otherwise skipped
+// silently.
+func Resolve(modulesDir string, names, optional []string) (load []Module, skipped []string, err error) {
 	var requested []string
+	required := make(map[string]bool)
 	for _, n := range names {
 		if n = strings.TrimSpace(n); n != "" {
+			requested = append(requested, n)
+			required[canonicalModuleName(n)] = true
+		}
+	}
+	for _, n := range optional {
+		if !required[canonicalModuleName(n)] {
 			requested = append(requested, n)
 		}
 	}
@@ -45,7 +56,9 @@ func Resolve(modulesDir string, names []string) (load []Module, skipped []string
 		return nil, nil, nil
 	}
 	if modulesDir == "" {
-		slog.Debug("no modules tree available; presuming requested modules are built in", "modules", requested)
+		if len(names) != 0 {
+			slog.Warn("cannot tell whether the kernel has the requested modules: the boot files include no modules tree", "modules", names)
+		}
 		return nil, requested, nil
 	}
 
@@ -58,19 +71,29 @@ func Resolve(modulesDir string, names []string) (load []Module, skipped []string
 		return nil, nil, err
 	}
 
-	var roots []string
+	var roots, missing []string
 	for _, name := range requested {
 		canon := canonicalModuleName(name)
 		if _, ok := index[canon]; !ok {
-			if builtin[canon] {
+			switch {
+			case builtin[canon]:
 				slog.Debug("module is built into the kernel; nothing to load", "module", name)
-			} else {
-				slog.Warn("module not found in the bundle's modules tree or modules.builtin; assuming built in", "module", name)
+			case !required[canon]:
+				slog.Debug("optional module not found", "module", name)
+			case builtin == nil:
+				slog.Warn("cannot tell whether the kernel has the module: it is not in the modules tree, which has no modules.builtin", "module", name)
+			default:
+				missing = append(missing, name)
+				continue
 			}
 			skipped = append(skipped, name)
 			continue
 		}
 		roots = append(roots, canon)
+	}
+
+	if len(missing) != 0 {
+		return nil, nil, fmt.Errorf("the kernel does not have these modules (not in the modules tree or modules.builtin): %s", strings.Join(missing, ", "))
 	}
 
 	has := func(name string) bool { _, ok := index[name]; return ok }
@@ -322,8 +345,8 @@ func parseModinfoDepends(modinfo []byte) []string {
 }
 
 // parseModulesBuiltin reads modules.builtin (or modules.builtin.bin) into a set
-// of canonical module names. Both files are optional and an unparseable .bin is
-// non-fatal: built-in detection only affects whether a skip is warned about.
+// of canonical module names. It returns a nil set when neither file exists or
+// the .bin cannot be parsed, i.e. when the built-in modules are not known.
 func parseModulesBuiltin(modulesDir string) (map[string]bool, error) {
 	set := make(map[string]bool)
 
@@ -342,10 +365,10 @@ func parseModulesBuiltin(modulesDir string) (map[string]bool, error) {
 	idx, err := readKmodIndex(filepath.Join(modulesDir, "modules.builtin.bin"))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return set, nil // neither form present
+			return nil, nil // neither form present
 		}
 		slog.Warn("cannot parse modules.builtin.bin; built-in module detection disabled", "err", err)
-		return set, nil
+		return nil, nil
 	}
 	for key := range idx {
 		set[canonicalModuleName(key)] = true

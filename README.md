@@ -138,7 +138,7 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-kernel <path-or-URL>` | | Bare kernel image overriding the arch default; a URL is downloaded and cached (see [Kernels and bundles from a URL](#kernels-and-bundles-from-a-url)). Mutually exclusive with `-bundle` |
 | `-bundle <path-or-URL>` | | Boot bundle (tgz/tar or directory) supplying the kernel plus matching modules, overriding the arch default; a URL is downloaded and cached. Mutually exclusive with `-kernel` |
 | `-refresh` | `false` | Re-validate a URL kernel/bundle (or the default bundle's upstream sources) against the remote; re-download only if changed |
-| `-module <name>` | | Load a kernel module in the guest before the binary runs (dependencies auto-resolved); repeatable. Skipped when the module is built into the kernel |
+| `-module <name>` | | Load a kernel module in the guest before the binary runs (dependencies auto-resolved); repeatable. Skipped when the module is built into the kernel; an error when the kernel does not have it |
 | `-smp <n>` | `2` | Guest vCPUs |
 | `-mem <m>` | `1024` | Guest RAM in MB (a bare qemu `-m` value, so `2G` works) |
 | `-kvm auto\|on\|off` | `auto` | KVM acceleration: `auto` enables it when the guest arch matches the host and `/dev/kvm` is writable, else falls back to TCG emulation; `on` requires KVM; `off` forces TCG |
@@ -189,8 +189,10 @@ otherwise from each module's ELF `.modinfo` (as `depmod` reads them), so a tree 
 xHCI) without worrying whether a given kernel compiles it in or builds it as a module:
 
 - a **loadable** module's `.ko` (plus dependencies) is packed into the initramfs and loaded;
-- a module **built into** the kernel, or missing from the tree entirely, has no `.ko` and is
-  skipped;
+- a module **built into** the kernel has no `.ko` and is skipped;
+- a module the kernel **does not have**, in neither the tree nor its `modules.builtin`, fails the
+  run before the VM boots. Without a `modules.builtin` that cannot be told, so the tool warns and
+  skips the module;
 - a `.ko` that is present but fails to load fails the run.
 
 Names follow the kernel's convention, so `-` and `_` are interchangeable (as with `modprobe`).
@@ -206,7 +208,7 @@ Only the requested modules and their dependencies are packed, never the whole tr
 initramfs stays small. Initramfs content is unpacked into guest RAM, so a large module set may
 need more `-mem`; the tool warns when the packed modules are large relative to it. Compressed
 modules (`.ko.gz`/`.ko.xz`/`.ko.zst`) need the guest kernel's `CONFIG_MODULE_DECOMPRESS`. With
-no modules tree (a bare `-kernel`), every `-module` is skipped and the run proceeds.
+no modules tree (a bare `-kernel`), every `-module` is skipped with a warning and the run proceeds.
 
 ### Kernels and bundles from a URL
 

@@ -79,7 +79,7 @@ func (v *vmFlags) register(fs *flag.FlagSet) {
 	fs.Var(&v.qemuDevices, "qemu.device", "Additional devices to pass to qemu (shorthand for -qemu.arg \"-device X\")")
 	fs.Var(&v.qemuRawArgs, "qemu.arg", "Raw argument(s) to pass to qemu, split on the first whitespace (e.g. -qemu.arg \"-drive if=none,id=d0,file=disk.img,format=raw\"). Repeatable.")
 	fs.Var(&v.env, "env", "Environment variable KEY=VALUE for the binary; repeatable")
-	fs.Var(&v.modules, "module", "Kernel module to load in the guest before the binary runs, by name (repeatable); dependencies are resolved automatically and modules already built into the kernel are skipped")
+	fs.Var(&v.modules, "module", "Kernel module to load in the guest before the binary runs, by name (repeatable); dependencies are resolved automatically and modules already built into the kernel are skipped, and one the kernel does not have is an error")
 	fs.Var(&v.shares, "share", "Host dir shared into the guest over virtio-9p, as hostdir[:guestpath][:ro] (repeatable); the guest path defaults to the host path")
 	fs.StringVar(&v.kernel, "kernel", "", "Path or http(s) URL of a bare kernel image, overriding the arch default; URLs are downloaded and cached. Mutually exclusive with -bundle")
 	fs.StringVar(&v.bundle, "bundle", "", "Path or http(s) URL of a boot bundle (tgz/tar or directory) supplying the kernel plus its matching modules, overriding the arch default; URLs are downloaded, cached, and extracted. Mutually exclusive with -kernel")
@@ -224,13 +224,6 @@ func runCommand(args []string, embedFiles embed.FS) int {
 	qemuArgs = append(qemuArgs, parseRawQemuArgs(vm.qemuRawArgs)...)
 	qemuArgs = append(qemuArgs, "-smp", strconv.Itoa(vm.smp), "-m", vm.mem)
 
-	// BootArgs always attaches a virtio-rng device; load its driver so the guest
-	// entropy pool is actually fed. Skipped where it is built in.
-	moduleList := vm.modules
-	if goos == "linux" {
-		moduleList = append(moduleList, "virtio_rng")
-	}
-
 	// go test stops an -exec program with SIGQUIT on timeout; shutting down on it
 	// kills qemu and reports the console tail.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
@@ -241,7 +234,7 @@ func runCommand(args []string, embedFiles embed.FS) int {
 		KernelOverride: vm.kernel,
 		BundleOverride: vm.bundle,
 		Refresh:        vm.refresh,
-		Modules:        moduleList,
+		Modules:        vm.modules,
 		Mem:            vm.mem,
 		Binary:         binary,
 		Args:           binArgs,
