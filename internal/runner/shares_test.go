@@ -33,7 +33,7 @@ func TestShareArgsAndList(t *testing.T) {
 	wantArgs := []string{
 		"-fsdev", "local,id=share0,path=/h/a,,b,security_model=none,readonly=on",
 		"-device", "virtio-9p-pci,fsdev=share0,mount_tag=share0",
-		"-fsdev", "local,id=share1,path=/h/out,security_model=mapped-xattr",
+		"-fsdev", "local,id=share1,path=/h/out,security_model=none",
 		"-device", "virtio-9p-pci,fsdev=share1,mount_tag=share1",
 	}
 	if got := shareQEMUArgs(shares); !reflect.DeepEqual(got, wantArgs) {

@@ -38,9 +38,7 @@ func normalizeShares(shares []Share) []Share {
 // shareTag is the 9p mount tag (and qemu fsdev id) of the i'th share.
 func shareTag(i int) string { return fmt.Sprintf("share%d", i) }
 
-// shareQEMUArgs returns the fsdev/device pair for each share. A writable share
-// uses mapped-xattr, keeping guest ownership in xattrs so the host user can
-// still read what the guest (root) writes.
+// shareQEMUArgs returns the fsdev/device pair for each share.
 func shareQEMUArgs(shares []Share) []string {
 	var args []string
 	for i, s := range shares {
@@ -50,14 +48,14 @@ func shareQEMUArgs(shares []Share) []string {
 }
 
 // fsdevArgs returns the fsdev/device pair exposing hostPath over virtio-9p with
-// the given mount tag.
+// the given mount tag. The none security model gives the files the guest writes
+// to the host user with their real modes. The mapped models would keep guest
+// ownership, but on a Linux host they cannot follow the host's symlinks.
 func fsdevArgs(tag, hostPath string, readOnly bool) []string {
 	// qemu option values escape a literal comma by doubling it.
-	fsdev := "local,id=" + tag + ",path=" + strings.ReplaceAll(hostPath, ",", ",,")
+	fsdev := "local,id=" + tag + ",path=" + strings.ReplaceAll(hostPath, ",", ",,") + ",security_model=none"
 	if readOnly {
-		fsdev += ",security_model=none,readonly=on"
-	} else {
-		fsdev += ",security_model=mapped-xattr"
+		fsdev += ",readonly=on"
 	}
 	return []string{"-fsdev", fsdev, "-device", "virtio-9p-pci,fsdev=" + tag + ",mount_tag=" + tag}
 }

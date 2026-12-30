@@ -338,6 +338,12 @@ the host path, and a writable host dir is created if missing:
 qemu-test -share ./out:/out pkg.test      # the binary writes /out/..., the host sees ./out/...
 ```
 
+Files the guest writes to a share belong to the host user running `qemu-test`, with the modes the
+guest gave them, and the guest sees them owned by that user, not root. Unless `qemu-test` runs as
+root, `chown` to another user (root included) fails in a share; use a directory outside the shares
+for tests that need it. Symbolic links work in both directions, but one pointing outside the share
+resolves in the guest's filesystem.
+
 Shares need 9p in the guest kernel. The default bundles build it as loadable modules, so any
 share adds `9p` and `9pnet_virtio` (and their dependencies) to the module load list
 automatically; where 9p is built in, those requests are skipped. The default `arm` and
