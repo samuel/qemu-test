@@ -107,6 +107,16 @@ func parsePattern(p string) (parsedPattern, error) {
 	return pp, nil
 }
 
+// isMatchRoot reports whether a matched directory is the one that a directory
+// destination stands for, rather than one below it: usr/lib/modules for
+// usr/lib/modules/**.
+func isMatchRoot(pp parsedPattern, name string) bool {
+	if pp.anchored {
+		return strings.Count(name, "/")+1 <= pp.lead
+	}
+	return name == fixedPrefix(pp.glob)
+}
+
 // mapDest computes the output path for a matched archive entry. A dst ending in
 // "/" is a directory: an anchored pattern keeps the name from segment lead
 // onward, otherwise the name with the glob's fixed prefix removed. Any other dst

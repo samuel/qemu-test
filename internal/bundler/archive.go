@@ -19,18 +19,22 @@ import (
 // modeTypeMask isolates the file-type bits (S_IFMT) of a cpio record's mode.
 const modeTypeMask = 0o170000
 
+// maxLinkLen bounds a cpio symlink's target, which is stored as its content.
+const maxLinkLen = 4096
+
 // arMagic is the global header of an ar archive, which a Debian .deb is.
 const arMagic = "!<arch>\n"
 
-// archiveEntry is one regular file read out of an input archive.
+// archiveEntry is one directory, regular file, or symlink read out of an input
+// archive.
 type archiveEntry struct {
-	name    string // normalized name (no leading "./" or "/")
-	mode    uint32 // permission bits only
-	content []byte
+	name string // normalized name (no leading "./" or "/")
+	entry
 }
 
-// readArchive reads every regular file from the archive at path, calling fn for
-// each. The archive may be a newc cpio, a tar, or a Debian .deb, optionally
+// readArchive reads the directories, regular files, and symlinks from the
+// archive at path, calling fn for each. The archive's root directory and other
+// file types, including tar hard links, are skipped. The archive may be a newc cpio, a tar, or a Debian .deb, optionally
 // gzip/xz/zstd-compressed; the format is detected by magic, not extension.
 func readArchive(path string, fn func(archiveEntry) error) error {
 	f, err := os.Open(path)
@@ -152,14 +156,35 @@ func readCPIO(r io.Reader, fn func(archiveEntry) error) error {
 		if err != nil {
 			return fmt.Errorf("cpio: %w", err)
 		}
-		if rec.Mode&modeTypeMask != cpio.FileTypeRegular {
+		e := archiveEntry{
+			name:  cpio.Normalize(rec.Name),
+			entry: entry{mode: rec.Mode & 0o7777, uid: int(rec.UID), gid: int(rec.GID)},
+		}
+		switch rec.Mode & modeTypeMask {
+		case cpio.FileTypeDirectory:
+			e.typ = tar.TypeDir
+		case cpio.FileTypeRegular:
+			e.typ = tar.TypeReg
+			if e.content, err = io.ReadAll(rec.Reader); err != nil {
+				return fmt.Errorf("cpio read %q: %w", rec.Name, err)
+			}
+		case cpio.FileTypeSymbolicLink:
+			e.typ = tar.TypeSymlink
+			if rec.FileSize > maxLinkLen {
+				return fmt.Errorf("cpio: symlink %q has a %d-byte target", rec.Name, rec.FileSize)
+			}
+			target, err := io.ReadAll(rec.Reader)
+			if err != nil {
+				return fmt.Errorf("cpio read %q: %w", rec.Name, err)
+			}
+			e.link = string(target)
+		default:
 			continue
 		}
-		content, err := io.ReadAll(rec.Reader)
-		if err != nil {
-			return fmt.Errorf("cpio read %q: %w", rec.Name, err)
+		if e.name == "." {
+			continue
 		}
-		if err := fn(archiveEntry{name: cpio.Normalize(rec.Name), mode: rec.Mode & 0o7777, content: content}); err != nil {
+		if err := fn(e); err != nil {
 			return err
 		}
 	}
@@ -175,14 +200,25 @@ func readTar(r io.Reader, fn func(archiveEntry) error) error {
 		if err != nil {
 			return fmt.Errorf("tar: %w", err)
 		}
-		if hdr.Typeflag != tar.TypeReg {
+		e := archiveEntry{
+			name:  cpio.Normalize(hdr.Name),
+			entry: entry{typ: hdr.Typeflag, mode: uint32(hdr.Mode) & 0o7777, uid: hdr.Uid, gid: hdr.Gid},
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+		case tar.TypeReg:
+			if e.content, err = io.ReadAll(tr); err != nil {
+				return fmt.Errorf("tar read %q: %w", hdr.Name, err)
+			}
+		case tar.TypeSymlink:
+			e.link = hdr.Linkname
+		default:
 			continue
 		}
-		content, err := io.ReadAll(tr)
-		if err != nil {
-			return fmt.Errorf("tar read %q: %w", hdr.Name, err)
+		if e.name == "." {
+			continue
 		}
-		if err := fn(archiveEntry{name: cpio.Normalize(hdr.Name), mode: uint32(hdr.Mode) & 0o7777, content: content}); err != nil {
+		if err := fn(e); err != nil {
 			return err
 		}
 	}

@@ -2,7 +2,6 @@ package runner
 
 import (
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -88,27 +87,19 @@ func writeOpenBSDImage(dir string, a arch.Arch, env boot.Env, initBin []byte, o 
 // rootTreeFiles returns the regular files under dir as image files at the same
 // relative paths, with their modes.
 func rootTreeFiles(dir string) ([]builder.ImageFile, error) {
-	var files []builder.ImageFile
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(dir, p)
-		if err != nil {
-			return err
-		}
-		if !d.Type().IsRegular() {
-			return fmt.Errorf("bundle root file %s is not a regular file", rel)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		files = append(files, builder.ImageFile{Name: filepath.ToSlash(rel), Src: p, Mode: info.Mode().Perm()})
-		return nil
-	})
+	entries, err := builder.WalkTree(dir)
 	if err != nil {
 		return nil, fmt.Errorf("bundle root tree: %w", err)
+	}
+	var files []builder.ImageFile
+	for _, e := range entries {
+		switch {
+		case e.Mode.IsDir():
+		case e.Mode.IsRegular():
+			files = append(files, builder.ImageFile{Name: e.Name, Src: e.Src, Mode: e.Mode.Perm()})
+		default:
+			return nil, fmt.Errorf("bundle root tree: %s is not a regular file", e.Name)
+		}
 	}
 	return files, nil
 }

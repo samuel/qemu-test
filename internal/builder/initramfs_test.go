@@ -2,211 +2,153 @@ package builder
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"samuelks.com/qemu-test/internal/cpio"
 )
 
-func TestBuildInitramfs(t *testing.T) {
-	// "init" carries NUL/binary bytes to exercise FileSize-based copying.
-	contents := map[string]string{
-		"init":          "INIT-BINARY\x00\x01\x02more",
-		"tests":         "the compiled test binary bytes",
-		"test-args.txt": "-test.v\n-test.run\nTestX",
-	}
-	build := func() []byte {
-		files := make(map[string]io.Reader, len(contents))
-		for name, c := range contents {
-			files[name] = bytes.NewBufferString(c)
-		}
-		sizes, err := SizesFromReaders(files)
-		if err != nil {
-			t.Fatalf("SizesFromReaders: %v", err)
-		}
-		var buf bytes.Buffer
-		if err := BuildInitramfs(&buf, files, sizes); err != nil {
-			t.Fatalf("BuildInitramfs: %v", err)
-		}
-		return buf.Bytes()
-	}
-
-	archive := build()
+// describe returns one line per record: mode, links, name, and content.
+func describe(t *testing.T, archive []byte) []string {
+	t.Helper()
 	recs, err := cpio.ReadAll(bytes.NewReader(archive))
 	if err != nil {
 		t.Fatalf("cpio.ReadAll: %v", err)
 	}
-
-	// One record per input file; ReadAll stops at the trailer Close writes.
-	if len(recs) != len(contents) {
-		t.Fatalf("record count = %d, want %d", len(recs), len(contents))
-	}
-
-	// Records are written in sorted name order, so "init" is present and first
-	// (it sorts before "test-args.txt" and "tests").
-	wantOrder := []string{"init", "test-args.txt", "tests"}
-	for i, want := range wantOrder {
-		if recs[i].Name != want {
-			t.Errorf("record[%d].Name = %q, want %q", i, recs[i].Name, want)
-		}
-	}
-	if recs[0].Name != "init" {
-		t.Errorf("first record = %q, want %q", recs[0].Name, "init")
-	}
-
+	var lines []string
 	for i, r := range recs {
-		if r.NLink != 1 {
-			t.Errorf("%s: NLink = %d, want 1", r.Name, r.NLink)
+		if r.MTime != 0 || r.UID != 0 || r.GID != 0 || int(r.Ino) != i {
+			t.Errorf("%s: MTime %d, UID %d, GID %d, Ino %d; want 0, 0, 0, %d", r.Name, r.MTime, r.UID, r.GID, r.Ino, i)
 		}
-		if r.MTime != 0 {
-			t.Errorf("%s: MTime = %d, want 0 (deterministic)", r.Name, r.MTime)
-		}
-		if r.Mode != 0o100755 {
-			t.Errorf("%s: Mode = %#o, want %#o", r.Name, r.Mode, 0o100755)
-		}
-		if r.UID != 0 || r.GID != 0 {
-			t.Errorf("%s: UID/GID = %d/%d, want 0/0", r.Name, r.UID, r.GID)
-		}
-		if int(r.Ino) != i {
-			t.Errorf("%s: Ino = %d, want %d", r.Name, r.Ino, i)
-		}
-		want := contents[r.Name]
-		if r.FileSize != uint32(len(want)) {
-			t.Errorf("%s: FileSize = %d, want %d", r.Name, r.FileSize, len(want))
-		}
-		got, err := io.ReadAll(r.Reader)
+		content, err := io.ReadAll(r.Reader)
 		if err != nil {
-			t.Fatalf("%s: read content: %v", r.Name, err)
+			t.Fatalf("%s: %v", r.Name, err)
 		}
-		if string(got) != want {
-			t.Errorf("%s: content = %q, want %q", r.Name, got, want)
-		}
+		lines = append(lines, fmt.Sprintf("%06o %d %s %q", r.Mode, r.NLink, r.Name, content))
 	}
-
-	// Sorted names + zero MTime mean the same inputs yield byte-identical output.
-	if archive2 := build(); !bytes.Equal(archive, archive2) {
-		t.Error("BuildInitramfs output is not deterministic")
-	}
+	return lines
 }
 
-// Two inputs that normalize to the same name must be rejected rather than
-// silently collapsed.
-func TestBuildInitramfsRejectsCollision(t *testing.T) {
-	files := map[string]io.Reader{
-		"init":  bytes.NewBufferString("a"),
-		"/init": bytes.NewBufferString("b"),
-	}
-	sizes, err := SizesFromReaders(files)
-	if err != nil {
-		t.Fatalf("SizesFromReaders: %v", err)
-	}
-	if err := BuildInitramfs(io.Discard, files, sizes); err == nil {
-		t.Fatal("expected error for names colliding after normalization, got nil")
-	}
-}
-
-// BuildInitramfs must not mutate the caller's files map while normalizing names.
-func TestBuildInitramfsDoesNotMutateInput(t *testing.T) {
-	files := map[string]io.Reader{
-		"/init": bytes.NewBufferString("x"),
-	}
-	sizes, err := SizesFromReaders(files)
-	if err != nil {
-		t.Fatalf("SizesFromReaders: %v", err)
-	}
-	if err := BuildInitramfs(io.Discard, files, sizes); err != nil {
+func build(t *testing.T, layers ...[]Entry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := BuildInitramfs(&buf, layers...); err != nil {
 		t.Fatalf("BuildInitramfs: %v", err)
 	}
-	if _, ok := files["/init"]; !ok || len(files) != 1 {
-		t.Errorf("BuildInitramfs mutated the caller's files map: %v", files)
+	return buf.Bytes()
+}
+
+func TestBuildInitramfs(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "guest.test")
+	if err := os.WriteFile(src, []byte("binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image := []Entry{
+		{Name: "init", Mode: fs.ModeSymlink | 0o777, Link: "sbin/init"},
+		{Name: "tmp", Mode: fs.ModeDir | fs.ModeSticky | 0o777},
+		{Name: "etc-x", Mode: 0o600, Data: []byte{}},
+		{Name: "usr/bin/su", Mode: fs.ModeSetuid | 0o755, Data: []byte("su")},
+	}
+	files := []Entry{
+		{Name: "tests", Mode: 0o755, Src: src},
+		{Name: "/init", Mode: 0o755, Data: []byte("INIT\x00\x01")},
+		{Name: "etc/a", Mode: fs.ModeSymlink | 0o755, Link: "/usr/a"},
+	}
+	want := []string{
+		`040755 2 etc ""`,
+		`100600 1 etc-x ""`,
+		`120777 1 etc/a "/usr/a"`,
+		`100755 1 init "INIT\x00\x01"`,
+		`100755 1 tests "binary"`,
+		`041777 2 tmp ""`,
+		`040755 2 usr ""`,
+		`040755 2 usr/bin ""`,
+		`104755 1 usr/bin/su "su"`,
+	}
+	archive := build(t, image, files)
+	if got := describe(t, archive); !slices.Equal(got, want) {
+		t.Errorf("records:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	slices.Reverse(image)
+	slices.Reverse(files)
+	if !bytes.Equal(archive, build(t, image, files)) {
+		t.Error("the output depends on the order of the entries")
 	}
 }
 
-// seekOnlyReader exposes only Read and Seek, so SizeFromReader must fall back to
-// seeking.
-type seekOnlyReader struct{ r *bytes.Reader }
-
-func (s seekOnlyReader) Read(p []byte) (int, error)                { return s.r.Read(p) }
-func (s seekOnlyReader) Seek(off int64, whence int) (int64, error) { return s.r.Seek(off, whence) }
-
-// readOnly exposes only Read, so its size cannot be determined.
-type readOnly struct{}
-
-func (readOnly) Read([]byte) (int, error) { return 0, io.EOF }
-
-func TestSizeFromReader(t *testing.T) {
-	tmp := filepath.Join(t.TempDir(), "f")
-	if err := os.WriteFile(tmp, []byte("on-disk!"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Open(tmp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-
-	tests := []struct {
-		name string
-		r    io.Reader
-		want int64
+func TestBuildInitramfsErrors(t *testing.T) {
+	file := func(name string) Entry { return Entry{Name: name, Mode: 0o644, Data: []byte{}} }
+	for _, tc := range []struct {
+		name   string
+		layers [][]Entry
+		want   string
 	}{
-		{"bytes.Buffer", bytes.NewBufferString("hello"), 5},
-		{"bytes.Reader", bytes.NewReader([]byte("abcd")), 4},
-		{"strings.Reader", strings.NewReader("xyz"), 3},
-		{"os.File", f, 8},
-		{"seekOnly", seekOnlyReader{bytes.NewReader([]byte("seek-me"))}, 7},
-		{"empty", bytes.NewBuffer(nil), 0},
-	}
-	for _, tc := range tests {
+		{"duplicate", [][]Entry{{file("init"), file("/init")}}, "duplicate"},
+		{"under a file", [][]Entry{{file("a/b/c")}, {file("a")}}, "not a directory"},
+		{"under a symlink", [][]Entry{{{Name: "lib", Mode: fs.ModeSymlink, Link: "usr/lib"}}, {file("lib/x")}}, "not a directory"},
+		{"escape", [][]Entry{{file("../x")}}, "invalid"},
+		{"root", [][]Entry{{file("/")}}, "invalid"},
+		{"missing source", [][]Entry{{{Name: "a", Src: filepath.Join(t.TempDir(), "none")}}}, "no such file"},
+		{"special file", [][]Entry{{{Name: "a", Mode: fs.ModeNamedPipe}}}, "unsupported file type"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := SizeFromReader(tc.r)
-			if err != nil {
-				t.Fatalf("SizeFromReader: %v", err)
-			}
-			if got != tc.want {
-				t.Errorf("size = %d, want %d", got, tc.want)
+			if err := BuildInitramfs(io.Discard, tc.layers...); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want one with %q", err, tc.want)
 			}
 		})
 	}
+}
 
-	t.Run("seek rewinds", func(t *testing.T) {
-		sr := seekOnlyReader{bytes.NewReader([]byte("rewind-content"))}
-		if _, err := SizeFromReader(sr); err != nil {
-			t.Fatalf("SizeFromReader: %v", err)
+func TestWalkTree(t *testing.T) {
+	dir := t.TempDir()
+	tree := filepath.Join(dir, "tree")
+	if err := os.MkdirAll(filepath.Join(tree, "usr/lib/empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(tree, "usr/lib/libc.so.1")
+	if err := os.WriteFile(lib, []byte("libc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(lib, fs.ModeSetuid|0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		"tree/usr/lib/libc.so": "libc.so.1",
+		"tree/lib":             "usr/lib",
+		"tree/abs":             "/nonexistent",
+		"link":                 "tree",
+	} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
 		}
-		got, err := io.ReadAll(sr)
+	}
+
+	want := []string{
+		`120777 1 abs "/nonexistent"`,
+		`120777 1 lib "usr/lib"`,
+		`040755 2 usr ""`,
+		`040755 2 usr/lib ""`,
+		`040755 2 usr/lib/empty ""`,
+		`120777 1 usr/lib/libc.so "libc.so.1"`,
+		`104755 1 usr/lib/libc.so.1 "libc"`,
+	}
+	// The second is a symlink to the tree.
+	for _, root := range []string{tree, filepath.Join(dir, "link")} {
+		entries, err := WalkTree(root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(got) != "rewind-content" {
-			t.Errorf("reader not rewound after sizing: read %q", got)
+		if got := describe(t, build(t, entries)); !slices.Equal(got, want) {
+			t.Errorf("records of %s:\n%s\nwant:\n%s", root, strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
-	})
-
-	t.Run("unsupported", func(t *testing.T) {
-		if _, err := SizeFromReader(readOnly{}); err == nil {
-			t.Error("expected error for reader without a determinable size, got nil")
-		}
-	})
-}
-
-func TestSizesFromReaders(t *testing.T) {
-	sizes, err := SizesFromReaders(map[string]io.Reader{
-		"a": bytes.NewBufferString("12345"),
-		"b": strings.NewReader("xy"),
-	})
-	if err != nil {
-		t.Fatalf("SizesFromReaders: %v", err)
 	}
-	if sizes["a"] != 5 || sizes["b"] != 2 {
-		t.Errorf("sizes = %v, want a=5 b=2", sizes)
-	}
-
-	// A single unsized reader fails the whole call.
-	if _, err := SizesFromReaders(map[string]io.Reader{"bad": readOnly{}}); err == nil {
-		t.Error("expected error for unsized reader, got nil")
+	if _, err := WalkTree(lib); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("WalkTree of a file: error = %v, want not a directory", err)
 	}
 }

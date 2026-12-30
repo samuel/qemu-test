@@ -1,17 +1,21 @@
 package bundler
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"samuelks.com/qemu-test/internal/cache"
+	"samuelks.com/qemu-test/internal/cpio"
 )
 
 // bundleServer serves the named blobs over HTTP for the end-to-end tests.
@@ -188,6 +192,68 @@ func TestAddArchiveMultiMatchNonDirDst(t *testing.T) {
 	err := addArchive(src, writeTemp(t, data), map[string]entry{})
 	if err == nil || !strings.Contains(err.Error(), "multiple entries") {
 		t.Fatalf("err = %v, want a multiple-entries error", err)
+	}
+}
+
+// symRec builds a symlink cpio record.
+func symRec(name, target string) cpio.Record {
+	r := regRec(name, target)
+	r.Mode = 0o777 | cpio.FileTypeSymbolicLink
+	return r
+}
+
+func TestBundleTree(t *testing.T) {
+	su := regRec("root/bin/su", "su")
+	su.Mode, su.UID, su.GID = 0o4755|cpio.FileTypeRegular, 1, 2
+	base := writeTemp(t, cpioBytes(t, false,
+		dirRec("root"), dirRec("root/bin"), dirRec("root/empty"), su, symRec("root/lib", "usr/lib"),
+		symRec("vmlinuz", "vmlinuz-6"), regRec("vmlinuz-6", "kernel")))
+	extra := writeTemp(t, cpioBytes(t, false, dirRec("bin"), regRec("bin/sh", "sh")))
+	cfg := &Config{Sources: []Source{
+		// The symlink that matches vmlinuz* is not taken for the file vmlinuz.
+		{URL: base, Archive: true, Files: map[string]string{"root/**": "root/", "vmlinuz*": "vmlinuz"}},
+		{URL: extra, Archive: true, Files: map[string]string{"**": "root/"}},
+	}}
+	out := filepath.Join(t.TempDir(), "out.tgz")
+	if err := Bundle(context.Background(), cfg, out, t.TempDir(), false); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := readArchive(out, func(e archiveEntry) error {
+		got = append(got, fmt.Sprintf("%c %04o %d:%d %s %s%s", e.typ, e.mode, e.uid, e.gid, e.name, e.link, e.content))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"5 0755 0:0 root/bin ",
+		"0 0644 0:0 root/bin/sh sh",
+		"0 4755 1:2 root/bin/su su",
+		"5 0755 0:0 root/empty ",
+		"2 0777 0:0 root/lib usr/lib",
+		"0 0644 0:0 vmlinuz kernel",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("bundle:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestWriteBundleUnderSymlink(t *testing.T) {
+	err := writeBundle(filepath.Join(t.TempDir(), "out.tgz"), map[string]entry{
+		"lib":   {typ: tar.TypeSymlink, link: "usr/lib"},
+		"lib/x": {typ: tar.TypeReg},
+	})
+	if err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Errorf("error = %v, want not a directory", err)
+	}
+}
+
+func TestAddArchiveOnlyDirectories(t *testing.T) {
+	data := cpioBytes(t, false, dirRec("mods"), dirRec("mods/6.12"))
+	src := Source{URL: "x", Archive: true, Files: map[string]string{"mods/**": "modules/"}}
+	err := addArchive(src, writeTemp(t, data), map[string]entry{})
+	if err == nil || !strings.Contains(err.Error(), "matched no files") {
+		t.Errorf("error = %v, want matched no files", err)
 	}
 }
 

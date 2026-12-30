@@ -7,15 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
 )
 
-// ExtractArchiveAtomic extracts archivePath into a fresh temp dir under workDir,
-// writes a .extracted completion marker, then replaces dest with it atomically.
+// ExtractArchiveAtomic extracts the boot bundle archivePath into a fresh temp
+// dir under workDir, writes a .extracted completion marker, then replaces dest
+// with it atomically. The host opens a bundle's files by path, so symlinks that
+// lead out of the bundle are removed.
 // Extraction is serialized per dest so two processes resolving the same bundle
 // cannot clobber each other between the remove and rename steps.
 func ExtractArchiveAtomic(archivePath, dest, workDir string) error {
@@ -33,7 +37,7 @@ func ExtractArchiveAtomic(archivePath, dest, workDir string) error {
 		_ = os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of the partial extraction
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, ".extracted"), nil, 0o644); err != nil {
+	if err := finishBundle(tmp); err != nil {
 		_ = os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup
 		return err
 	}
@@ -47,6 +51,32 @@ func ExtractArchiveAtomic(archivePath, dest, workDir string) error {
 		return err
 	}
 	return nil
+}
+
+// finishBundle removes the symlinks under dir that lead out of it and writes the
+// completion marker.
+func finishBundle(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck // directory handle
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type() != fs.ModeSymlink {
+			return err
+		}
+		// Stat fails for a link that leaves the root. One whose target is missing
+		// inside the root is harmless.
+		if _, err := root.Stat(p); err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		slog.Debug("removing symlink that leads out of the bundle", "name", p)
+		return root.Remove(p)
+	})
+	if err != nil {
+		return err
+	}
+	return root.WriteFile(".extracted", nil, 0o644)
 }
 
 // lockExtract takes an advisory exclusive lock on dest+".lock", serializing the
@@ -68,10 +98,17 @@ func lockExtract(dest string) (func(), error) {
 	}, nil
 }
 
-// ExtractArchive extracts a tar or gzip-compressed tar (sniffed by magic) into
-// destDir. Only regular files and directories are written: a modules tree needs
-// nothing else, and skipping links avoids escapes.
+// ExtractArchive extracts the directories, regular files, and links of a tar or
+// gzip-compressed tar (sniffed by magic) into destDir, keeping modes but not
+// owners. Writes go through an os.Root, so no entry name or symlink takes one
+// out of destDir. The symlinks themselves are kept as they are, since a root
+// image has absolute ones: the caller must not follow them on the host.
 func ExtractArchive(archivePath, destDir string) error {
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck // directory handle
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -98,32 +135,70 @@ func ExtractArchive(archivePath, destDir string) error {
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(destDir, hdr.Name)
-		// Zip-slip guard: Join cleans the path, so an entry climbing out of
-		// destDir no longer has it as a prefix.
-		if target != destDir && !strings.HasPrefix(target, destDir+string(os.PathSeparator)) {
-			return fmt.Errorf("unsafe archive entry %q escapes the extraction directory", hdr.Name)
-		}
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777|0o600)
-			if err != nil {
-				return err
-			}
-			_, copyErr := io.Copy(out, tr)
-			closeErr := out.Close()
-			if err := firstErr(copyErr, closeErr); err != nil {
-				return fmt.Errorf("write %q: %w", hdr.Name, err)
-			}
-		default:
-			slog.Debug("skipping non-regular archive entry", "name", hdr.Name, "type", hdr.Typeflag)
+		if err := extractEntry(root, hdr, tr); err != nil {
+			return fmt.Errorf("extract %q: %w", hdr.Name, err)
 		}
 	}
+}
+
+// localPath returns an archive path relative to the archive's root.
+func localPath(name string) (string, error) {
+	p := path.Clean(strings.TrimLeft(name, "/"))
+	if !filepath.IsLocal(p) {
+		return "", errors.New("unsafe path: it escapes the extraction directory")
+	}
+	return p, nil
+}
+
+// extractEntry writes one archive entry under root. The owner always keeps
+// access, so that the tree can be read and removed.
+func extractEntry(root *os.Root, hdr *tar.Header, r io.Reader) error {
+	name, err := localPath(hdr.Name)
+	if err != nil {
+		return err
+	}
+	if name == "." {
+		return nil
+	}
+	mode := hdr.FileInfo().Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+	if hdr.Typeflag == tar.TypeDir {
+		if err := root.MkdirAll(name, 0o755); err != nil {
+			return err
+		}
+		return root.Chmod(name, mode|0o700)
+	}
+
+	switch hdr.Typeflag {
+	case tar.TypeReg, tar.TypeSymlink, tar.TypeLink:
+	default:
+		slog.Debug("skipping special archive entry", "name", hdr.Name, "type", hdr.Typeflag)
+		return nil
+	}
+	if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+		return err
+	}
+	// Replace an earlier entry of the same name instead of writing through it.
+	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	switch hdr.Typeflag {
+	case tar.TypeSymlink:
+		return root.Symlink(hdr.Linkname, name)
+	case tar.TypeLink:
+		target, err := localPath(hdr.Linkname)
+		if err != nil {
+			return err
+		}
+		return root.Link(target, name)
+	}
+	out, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, r)
+	if err == nil {
+		// After the write, which clears setuid and setgid.
+		err = out.Chmod(mode | 0o600)
+	}
+	return firstErr(err, out.Close())
 }

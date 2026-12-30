@@ -19,10 +19,14 @@ import (
 	"samuelks.com/qemu-test/internal/cache"
 )
 
-// entry is a resolved output file held in memory until the Bundle is written.
+// entry is a directory, regular file, or symlink held in memory until the Bundle
+// is written.
 type entry struct {
-	mode    uint32
-	content []byte
+	typ      byte   // tar.TypeDir, tar.TypeReg, or tar.TypeSymlink
+	mode     uint32 // permission, setuid, setgid, and sticky bits
+	uid, gid int
+	link     string // a symlink's target
+	content  []byte
 }
 
 // Run loads the config and writes the resulting bundle to outPath.
@@ -130,12 +134,14 @@ func addFile(src Source, local string, out map[string]entry) error {
 	if strings.HasSuffix(dst, "/") {
 		dst += urlBase(src.URL)
 	}
-	return addEntry(out, dst, entry{mode: 0o644, content: content})
+	return addEntry(out, dst, entry{typ: tar.TypeReg, mode: 0o644, content: content})
 }
 
-// addArchive selects files from the archive at local per src.Files. Globs are
-// tried in sorted order, so a file matching several is deterministically claimed
-// by the first.
+// addArchive selects entries from the archive at local per src.Files. Globs are
+// tried in sorted order, so an entry matching several is deterministically
+// claimed by the first. A dst that is not a directory takes only a regular file.
+// Directories do not count as a match, so a glob that finds only empty
+// directories is an error.
 func addArchive(src Source, local string, out map[string]entry) error {
 	type rule struct {
 		pp  parsedPattern
@@ -163,15 +169,24 @@ func addArchive(src Source, local string, out map[string]entry) error {
 			if !ok {
 				continue
 			}
-			// A non-directory dst names a single file, so a second match is a
-			// config error rather than a silent overwrite.
-			if !strings.HasSuffix(r.dst, "/") && matches[i] > 0 {
-				return fmt.Errorf("glob %q maps to file %q but matches multiple entries (e.g. %q)", r.pp.glob, r.dst, e.name)
+			if !strings.HasSuffix(r.dst, "/") {
+				if e.typ != tar.TypeReg {
+					continue
+				}
+				// A second match is a config error rather than a silent overwrite.
+				if matches[i] > 0 {
+					return fmt.Errorf("glob %q maps to file %q but matches multiple entries (e.g. %q)", r.pp.glob, r.dst, e.name)
+				}
 			}
-			if err := addEntry(out, mapDest(r.pp, r.dst, e.name), entry{mode: e.mode, content: e.content}); err != nil {
+			if e.typ == tar.TypeDir && isMatchRoot(r.pp, e.name) {
+				break // dst stands for this directory
+			}
+			if err := addEntry(out, mapDest(r.pp, r.dst, e.name), e.entry); err != nil {
 				return err
 			}
-			matches[i]++
+			if e.typ != tar.TypeDir {
+				matches[i]++
+			}
 			break
 		}
 		return nil
@@ -190,22 +205,43 @@ func addArchive(src Source, local string, out map[string]entry) error {
 }
 
 // addEntry records e under a normalized output path, rejecting one that escapes
-// the bundle root or collides with a path already added.
+// the bundle root or collides with a path already added. Sources may share a
+// directory; the first one's mode and owner win.
 func addEntry(out map[string]entry, name string, e entry) error {
 	name = strings.TrimLeft(path.Clean("/"+name), "/")
 	if name == "" || name == "." {
 		return errors.New("empty destination path")
 	}
-	if _, ok := out[name]; ok {
+	if prev, ok := out[name]; ok {
+		if prev.typ == tar.TypeDir && e.typ == tar.TypeDir {
+			return nil
+		}
 		return fmt.Errorf("duplicate output path %q", name)
 	}
 	out[name] = e
 	return nil
 }
 
-// writeBundle writes out as a deterministic gzip-compressed tar: regular-file
-// records only, sorted by name, with a zeroed mtime.
+// checkParents reports an entry whose parent is a file or a symlink. The parent
+// sorts first in the bundle, so the entry could not be extracted, or a symlink
+// would take it to another path.
+func checkParents(out map[string]entry) error {
+	for name := range out {
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if parent, ok := out[dir]; ok && parent.typ != tar.TypeDir {
+				return fmt.Errorf("output path %q is under %q, which is not a directory", name, dir)
+			}
+		}
+	}
+	return nil
+}
+
+// writeBundle writes out as a deterministic gzip-compressed tar, sorted by name,
+// with a zeroed mtime.
 func writeBundle(outPath string, out map[string]entry) error {
+	if err := checkParents(out); err != nil {
+		return err
+	}
 	names := make([]string, 0, len(out))
 	for n := range out {
 		names = append(names, n)
@@ -230,22 +266,21 @@ func writeBundle(outPath string, out map[string]entry) error {
 		_ = os.Remove(tmpName) //nolint:errcheck // best-effort cleanup
 		return err
 	}
-	slog.Info("wrote bundle", "path", outPath, "files", len(names))
+	slog.Info("wrote bundle", "path", outPath, "entries", len(names))
 	return nil
 }
 
 func writeEntries(tw *tar.Writer, names []string, out map[string]entry) error {
 	for _, name := range names {
 		e := out[name]
-		mode := e.mode
-		if mode == 0 {
-			mode = 0o644
-		}
 		if err := tw.WriteHeader(&tar.Header{
 			Name:     name,
-			Mode:     int64(mode),
+			Linkname: e.link,
+			Mode:     int64(e.mode),
+			Uid:      e.uid,
+			Gid:      e.gid,
 			Size:     int64(len(e.content)),
-			Typeflag: tar.TypeReg,
+			Typeflag: e.typ,
 			ModTime:  time.Unix(0, 0).UTC(),
 		}); err != nil {
 			return err

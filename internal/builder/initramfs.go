@@ -1,12 +1,18 @@
 package builder
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
+	"maps"
+	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,95 +56,165 @@ func GoBuild(ctx context.Context, out io.Writer, target Target, srcPath string, 
 	return nil
 }
 
-// SizeFromReader returns the size of the reader's data, rewinding it if it is
-// seekable. It errors when the size cannot be had without reading.
-func SizeFromReader(r io.Reader) (int64, error) {
-	if ln, ok := r.(interface{ Len() int }); ok {
-		return int64(ln.Len()), nil
-	}
-	if stat, ok := r.(interface{ Stat() (fs.FileInfo, error) }); ok {
-		st, err := stat.Stat()
-		if err != nil {
-			return 0, err
-		}
-		return st.Size(), nil
-	}
-	if stat, ok := r.(interface{ Stat() (os.FileInfo, error) }); ok {
-		st, err := stat.Stat()
-		if err != nil {
-			return 0, err
-		}
-		return st.Size(), nil
-	}
-	if sk, ok := r.(io.Seeker); ok {
-		size, err := sk.Seek(0, io.SeekEnd)
-		if err != nil {
-			return 0, err
-		}
-		if _, err := sk.Seek(0, io.SeekStart); err != nil {
-			return 0, err
-		}
-		return size, nil
-	}
-	return 0, fmt.Errorf("unable to get size of reader of type %T", r)
+// Entry is a directory, regular file, or symlink to place in an initramfs. A
+// regular file's contents are Data, or the host file Src when Data is nil.
+type Entry struct {
+	Name string      // slash-separated path in the guest
+	Mode fs.FileMode // type and permission bits, including setuid, setgid, and sticky
+	Link string      // a symlink's target
+	Src  string
+	Data []byte
 }
 
-func SizesFromReaders(files map[string]io.Reader) (map[string]int64, error) {
-	fileSizes := make(map[string]int64)
-	for name, f := range files {
-		sz, err := SizeFromReader(f)
-		if err != nil {
-			return nil, fmt.Errorf("unable to get size of file %q: %w", name, err)
-		}
-		fileSizes[name] = sz
+// WalkTree returns the directories, regular files, and symlinks under the host
+// directory dir, named relative to it. Other file types are skipped.
+func WalkTree(dir string) ([]Entry, error) {
+	// WalkDir does not follow a symlink given as its root.
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
 	}
-	return fileSizes, nil
-}
-
-func BuildInitramfs(out io.Writer, files map[string]io.Reader, fileSizes map[string]int64) error {
-	// Normalize into a fresh map rather than mutating the caller's, keying reader
-	// and size alike, and rejecting a collision instead of dropping a file.
-	type entry struct {
-		reader io.Reader
-		size   int64
+	if st, err := os.Stat(root); err != nil {
+		return nil, err
+	} else if !st.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", dir)
 	}
-	norm := make(map[string]entry, len(files))
-	for name, f := range files {
-		n := cpio.Normalize(name)
-		if _, ok := norm[n]; ok {
-			return fmt.Errorf("duplicate file name after normalization: %q", n)
-		}
-		norm[n] = entry{reader: f, size: fileSizes[name]}
-	}
-
-	names := make([]string, 0, len(norm))
-	for name := range norm {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-
-	recWriter := cpio.NewWriter(out)
-	//nolint:errcheck // On success Close's trailer write is checked by the return below; this close only covers error paths.
-	defer recWriter.Close()
-
-	for i, name := range names {
-		e := norm[name]
-		if err := recWriter.WriteRecord(cpio.Record{
-			Reader: e.reader,
-			Info: cpio.Info{
-				Ino:      uint32(i),
-				Mode:     0o755 | cpio.FileTypeRegular,
-				UID:      0,
-				GID:      0,
-				NLink:    1,
-				MTime:    0,
-				FileSize: uint32(e.size),
-				Name:     name,
-			},
-		}); err != nil {
+	var entries []Entry
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == root {
 			return err
 		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		e := Entry{Name: filepath.ToSlash(rel), Mode: info.Mode()}
+		switch e.Mode.Type() {
+		case fs.ModeDir:
+		case fs.ModeSymlink:
+			if e.Link, err = os.Readlink(p); err != nil {
+				return err
+			}
+		case 0:
+			e.Src = p
+		default:
+			slog.Debug("skipping special file", "path", p)
+			return nil
+		}
+		entries = append(entries, e)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk %s: %w", dir, err)
 	}
+	return entries, nil
+}
 
-	return recWriter.Close()
+// BuildInitramfs writes a newc cpio archive of the layers' entries, owned by
+// root. An entry replaces one of the same path in an earlier layer; a path
+// given twice in one layer is an error. Missing parent directories are added,
+// since the kernel does not create them. Records are sorted by name, which puts
+// a directory before its contents, and carry no times, so the same input gives
+// the same output.
+func BuildInitramfs(out io.Writer, layers ...[]Entry) error {
+	entries, err := mergeLayers(layers)
+	if err != nil {
+		return err
+	}
+	w := cpio.NewWriter(out)
+	for i, name := range slices.Sorted(maps.Keys(entries)) {
+		if err := writeEntry(w, uint32(i), name, entries[name]); err != nil {
+			return fmt.Errorf("initramfs entry %q: %w", name, err)
+		}
+	}
+	return w.Close()
+}
+
+// mergeLayers returns the entries of all layers and their parent directories by
+// normalized name.
+func mergeLayers(layers [][]Entry) (map[string]Entry, error) {
+	merged := map[string]Entry{}
+	for _, layer := range layers {
+		seen := make(map[string]bool, len(layer))
+		for _, e := range layer {
+			name := cpio.Normalize(e.Name)
+			if !fs.ValidPath(name) || name == "." {
+				return nil, fmt.Errorf("invalid initramfs path %q", e.Name)
+			}
+			if seen[name] {
+				return nil, fmt.Errorf("duplicate initramfs path %q", name)
+			}
+			seen[name] = true
+			merged[name] = e
+		}
+	}
+	for _, name := range slices.Collect(maps.Keys(merged)) {
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			parent, ok := merged[dir]
+			if !ok {
+				merged[dir] = Entry{Mode: fs.ModeDir | 0o755}
+			} else if !parent.Mode.IsDir() {
+				return nil, fmt.Errorf("initramfs path %q is under %q, which is not a directory", name, dir)
+			}
+		}
+	}
+	return merged, nil
+}
+
+// writeEntry writes e to w as the record for name.
+func writeEntry(w *cpio.Writer, ino uint32, name string, e Entry) error {
+	rec := cpio.Record{Info: cpio.Info{Ino: ino, NLink: 1, Name: name, Mode: unixPerm(e.Mode)}}
+	switch e.Mode.Type() {
+	case fs.ModeDir:
+		rec.Mode |= cpio.FileTypeDirectory
+		rec.NLink = 2
+	case fs.ModeSymlink:
+		rec.Mode = cpio.FileTypeSymbolicLink | 0o777 // hosts differ in a link's own mode
+		rec.FileSize = uint32(len(e.Link))
+		rec.Reader = strings.NewReader(e.Link)
+	case 0:
+		rec.Mode |= cpio.FileTypeRegular
+		if e.Data != nil {
+			rec.FileSize = uint32(len(e.Data))
+			rec.Reader = bytes.NewReader(e.Data)
+			break
+		}
+		f, err := os.Open(e.Src)
+		if err != nil {
+			return err
+		}
+		defer f.Close() //nolint:errcheck // read-only
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if st.Size() > math.MaxUint32 {
+			return errors.New("file is too large for an initramfs (4 GiB or more)")
+		}
+		rec.FileSize = uint32(st.Size())
+		rec.Reader = f
+	default:
+		return fmt.Errorf("unsupported file type %v", e.Mode.Type())
+	}
+	return w.WriteRecord(rec)
+}
+
+// unixPerm returns m's permission, setuid, setgid, and sticky bits as Unix
+// encodes them.
+func unixPerm(m fs.FileMode) uint32 {
+	perm := uint32(m.Perm())
+	if m&fs.ModeSetuid != 0 {
+		perm |= 0o4000
+	}
+	if m&fs.ModeSetgid != 0 {
+		perm |= 0o2000
+	}
+	if m&fs.ModeSticky != 0 {
+		perm |= 0o1000
+	}
+	return perm
 }

@@ -16,7 +16,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -147,13 +146,6 @@ func Run(ctx context.Context, o Options) (int, error) {
 		}
 	}
 
-	bin, err := os.Open(o.Binary)
-	if err != nil {
-		return 0, err
-	}
-	//nolint:errcheck // read-only file; nothing to flush on close.
-	defer bin.Close()
-
 	tempPath, err := os.MkdirTemp("", "qemu-test-")
 	if err != nil {
 		return 0, err
@@ -219,7 +211,7 @@ func Run(ctx context.Context, o Options) (int, error) {
 			return 0, err
 		}
 	default:
-		if bc.InitrdPath, err = writeLinuxInitramfs(tempPath, o, env, shares, initBin, bin, config); err != nil {
+		if bc.InitrdPath, err = writeLinuxInitramfs(tempPath, o, env, shares, initBin, config); err != nil {
 			return 0, err
 		}
 		bc.KernelPath, bc.DTBPath = env.KernelPath, env.DTBPath
@@ -438,12 +430,11 @@ func copyEmbedFS(out *os.Root, efs embed.FS) error {
 	})
 }
 
-// addModules resolves the requested module names against the bundle's modules
-// tree and packs each resulting .ko into extraFiles at the initramfs root, by
-// basename, returning the in-guest names in dependency order. Flat at the root
-// because BuildInitramfs emits only regular files and the kernel's unpacker does
-// not create parent dirs; modules.Resolve guarantees unique basenames.
-func addModules(names, optional []string, mem, modulesDir string, extraFiles map[string]io.Reader) ([]string, error) {
+// resolveModules resolves the requested module names against the bundle's modules
+// tree and returns each resulting .ko, in dependency order, as an entry at the
+// initramfs root named by its basename, which modules.Resolve guarantees is
+// unique.
+func resolveModules(names, optional []string, mem, modulesDir string) ([]builder.Entry, error) {
 	load, skipped, err := modules.Resolve(modulesDir, names, optional)
 	if err != nil {
 		return nil, err
@@ -451,22 +442,21 @@ func addModules(names, optional []string, mem, modulesDir string, extraFiles map
 	if len(skipped) != 0 {
 		slog.Debug("modules not loaded", "modules", skipped)
 	}
-	var guestNames []string
+	var files []builder.Entry
 	var total int64
 	for _, m := range load {
 		data, err := os.ReadFile(m.HostPath)
 		if err != nil {
 			return nil, fmt.Errorf("read module %q: %w", m.HostPath, err)
 		}
-		extraFiles[m.Base] = bytes.NewReader(data)
-		guestNames = append(guestNames, m.Base)
+		files = append(files, builder.Entry{Name: m.Base, Data: data, Mode: 0o644})
 		total += int64(len(data))
 		slog.Debug("packing module", "name", m.Name, "file", m.Base, "bytes", len(data))
 	}
 	if total > 0 {
 		warnGuestMemory("packed kernel modules (the initramfs is unpacked into guest memory)", total, mem)
 	}
-	return guestNames, nil
+	return files, nil
 }
 
 // warnGuestMemory warns when what, totalBytes held in guest RAM, is >=25% of
@@ -592,7 +582,7 @@ func initKey(target builder.Target, efs embed.FS) (string, error) {
 // writeLinuxInitramfs builds the Linux initramfs in dir and returns its path: init,
 // the binary as /tests, the config files, and the requested kernel modules with
 // test-modules.txt listing them in load order.
-func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, initBin []byte, bin io.Reader, config map[string]string) (string, error) {
+func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, initBin []byte, config map[string]string) (string, error) {
 	// BootArgs always attaches a virtio-rng device; its driver feeds the guest
 	// entropy pool.
 	optional := []string{"virtio_rng"}
@@ -602,16 +592,23 @@ func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, in
 		// their dependencies and skips them where 9p is built in or missing.
 		optional = append(optional, "9p", "9pnet_virtio")
 	}
-	extraFiles := make(map[string]io.Reader, len(config)+1)
-	for name, data := range config {
-		extraFiles[name] = strings.NewReader(data)
+	files := []builder.Entry{
+		{Name: "init", Data: initBin, Mode: 0o755},
+		{Name: "tests", Src: o.Binary, Mode: 0o755},
 	}
-	// In-guest .ko paths in dependency order, loaded before the binary runs.
-	modPaths, err := addModules(o.Modules, optional, o.Mem, env.ModulesPath, extraFiles)
+	for name, data := range config {
+		files = append(files, builder.Entry{Name: name, Data: []byte(data), Mode: 0o644})
+	}
+	mods, err := resolveModules(o.Modules, optional, o.Mem, env.ModulesPath)
 	if err != nil {
 		return "", err
 	}
-	extraFiles["test-modules.txt"] = strings.NewReader(strings.Join(modPaths, "\n"))
+	modNames := make([]string, len(mods))
+	for i, m := range mods {
+		modNames[i] = m.Name
+	}
+	files = append(files, mods...)
+	files = append(files, builder.Entry{Name: "test-modules.txt", Data: []byte(strings.Join(modNames, "\n")), Mode: 0o644})
 
 	ifs, err := os.Create(filepath.Join(dir, "initramfs.gz"))
 	if err != nil {
@@ -620,29 +617,19 @@ func writeLinuxInitramfs(dir string, o Options, env boot.Env, shares []Share, in
 	//nolint:errcheck // writeInitramfs' checked gzip close flushes the data. This close only releases the fd on error paths.
 	defer ifs.Close()
 	slog.Debug("Building initramfs")
-	if err := writeInitramfs(ifs, initBin, bin, extraFiles); err != nil {
+	if err := writeInitramfs(ifs, files); err != nil {
 		return "", err
 	}
 	return ifs.Name(), nil
 }
 
-// writeInitramfs writes the gzipped initramfs: init, the binary as /tests, and
-// the extra files, all at the root.
-func writeInitramfs(out io.Writer, initBin []byte, binary io.Reader, extraFiles map[string]io.Reader) error {
+// writeInitramfs writes the gzipped initramfs holding files.
+func writeInitramfs(out io.Writer, files []builder.Entry) error {
 	w := gzip.NewWriter(out)
 	//nolint:errcheck // After a successful build the writer is closed and the error checked. This covers the failure paths.
 	defer w.Close()
 
-	files := map[string]io.Reader{
-		"init":  bytes.NewReader(initBin),
-		"tests": binary,
-	}
-	maps.Copy(files, extraFiles)
-	sizes, err := builder.SizesFromReaders(files)
-	if err != nil {
-		return err
-	}
-	if err := builder.BuildInitramfs(w, files, sizes); err != nil {
+	if err := builder.BuildInitramfs(w, files); err != nil {
 		return err
 	}
 	if err := w.Close(); err != nil {

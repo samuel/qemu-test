@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -163,7 +164,7 @@ func writeTemp(t *testing.T, data []byte) string {
 	return p
 }
 
-// readAll collects the regular-file entries readArchive yields, keyed by name.
+// readAll collects the contents of the entries readArchive yields, keyed by name.
 func readAll(t *testing.T, data []byte) map[string]string {
 	t.Helper()
 	got := map[string]string{}
@@ -210,22 +211,58 @@ func TestReadArchiveFormats(t *testing.T) {
 	}
 }
 
-func TestReadArchiveSkipsNonRegular(t *testing.T) {
+func TestReadArchiveEntryTypes(t *testing.T) {
 	cpioData := cpioBytes(t, false,
-		dirRec("usr/lib/modules"),
-		dirRec("usr/lib/modules/6.12"),
-		regRec("usr/lib/modules/6.12/x.ko", "ko"),
+		dirRec("."),
+		cpio.Record{Info: cpio.Info{Mode: 0o1777 | cpio.FileTypeDirectory, NLink: 2, Name: "tmp"}},
+		cpio.Record{Reader: strings.NewReader("su"), Info: cpio.Info{
+			Mode: 0o4755 | cpio.FileTypeRegular, UID: 1, GID: 2, NLink: 1, FileSize: 2, Name: "bin/su",
+		}},
+		cpio.Record{Reader: strings.NewReader("/usr/lib"), Info: cpio.Info{
+			Mode: 0o777 | cpio.FileTypeSymbolicLink, NLink: 1, FileSize: 8, Name: "lib",
+		}},
+		cpio.Record{Info: cpio.Info{Mode: 0o600 | cpio.FileTypeCharacterSpecial, NLink: 1, Name: "dev/console"}},
 	)
-	if got := readAll(t, cpioData); !maps.Equal(got, map[string]string{"usr/lib/modules/6.12/x.ko": "ko"}) {
-		t.Errorf("cpio: directory entries not skipped: %v", got)
+	var raw bytes.Buffer
+	tw := tar.NewWriter(&raw)
+	for _, h := range []tar.Header{
+		{Typeflag: tar.TypeDir, Name: "./", Mode: 0o755},
+		{Typeflag: tar.TypeDir, Name: "./tmp/", Mode: 0o1777},
+		{Typeflag: tar.TypeReg, Name: "./bin/su", Mode: 0o4755, Uid: 1, Gid: 2, Size: 2},
+		{Typeflag: tar.TypeSymlink, Name: "./lib", Mode: 0o777, Linkname: "/usr/lib"},
+		{Typeflag: tar.TypeChar, Name: "./dev/console", Mode: 0o600},
+	} {
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if _, err := tw.Write([]byte("su")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
 	}
 
-	tarData := tarBytes(t, false, map[string]string{
-		"usr/lib/modules/":     "",
-		"usr/lib/modules/x.ko": "ko",
-	})
-	if got := readAll(t, tarData); !maps.Equal(got, map[string]string{"usr/lib/modules/x.ko": "ko"}) {
-		t.Errorf("tar: directory entries not skipped: %v", got)
+	want := []archiveEntry{
+		{name: "tmp", entry: entry{typ: tar.TypeDir, mode: 0o1777}},
+		{name: "bin/su", entry: entry{typ: tar.TypeReg, mode: 0o4755, uid: 1, gid: 2, content: []byte("su")}},
+		{name: "lib", entry: entry{typ: tar.TypeSymlink, mode: 0o777, link: "/usr/lib"}},
+	}
+	for name, data := range map[string][]byte{"cpio": cpioData, "tar": raw.Bytes()} {
+		t.Run(name, func(t *testing.T) {
+			var got []archiveEntry
+			if err := readArchive(writeTemp(t, data), func(e archiveEntry) error {
+				got = append(got, e)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("entries = %+v, want %+v", got, want)
+			}
+		})
 	}
 }
 

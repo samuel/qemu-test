@@ -608,7 +608,9 @@ a selection mode.
 
 - *Plain* (the default): the downloaded file is copied to `"dst"`.
 - *Archive* (`"archive": true`): files are selected from the archive via `"files"`, a map of
-  **glob → destination**. Globs match the files' paths inside the archive.
+  **glob → destination**. Globs match the paths inside the archive. A destination that ends in `/`
+  is a directory and takes every matching file, directory, and symlink, with its mode and owner.
+  Any other destination is one regular file. Hard links and device files are not copied.
 
 ### Debian packages
 
