@@ -17,37 +17,41 @@ import (
 
 // resolveDebianURL resolves a DebianRef to a concrete .deb URL: it follows the
 // meta-package (Via) to discover the current kernel ABI, substitutes that into
-// the target Package name, and returns mirror+Filename for that stanza. The index
-// download is cached like any other source.
-func resolveDebianURL(ctx context.Context, client *http.Client, ref *DebianRef, cacheDir string, refresh bool) (string, error) {
+// the target Package name, and returns mirror+Filename and the SHA-256 digest from
+// that stanza. The index download is cached like any other source.
+func resolveDebianURL(ctx context.Context, client *http.Client, ref *DebianRef, cacheDir string, refresh bool) (string, string, error) {
 	raw, err := fetchPackagesIndex(ctx, client, ref, cacheDir, refresh)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	pkgs, err := parsePackages(raw)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	meta, ok := pkgs[ref.Via]
 	if !ok {
-		return "", fmt.Errorf("meta-package %q not found in %s/%s %s index", ref.Via, ref.Suite, ref.Component, ref.Arch)
+		return "", "", fmt.Errorf("meta-package %q not found in %s/%s %s index", ref.Via, ref.Suite, ref.Component, ref.Arch)
 	}
 	abi, err := extractABI(meta["Depends"], ref.AbiDep)
 	if err != nil {
-		return "", fmt.Errorf("meta-package %q: %w", ref.Via, err)
+		return "", "", fmt.Errorf("meta-package %q: %w", ref.Via, err)
 	}
 	target := strings.ReplaceAll(ref.Package, abiPlaceholder, abi)
 	stanza, ok := pkgs[target]
 	if !ok {
-		return "", fmt.Errorf("package %q (abi %q) not found in %s index", target, abi, ref.Arch)
+		return "", "", fmt.Errorf("package %q (abi %q) not found in %s index", target, abi, ref.Arch)
 	}
 	filename := stanza["Filename"]
 	if filename == "" {
-		return "", fmt.Errorf("package %q has no Filename in %s index", target, ref.Arch)
+		return "", "", fmt.Errorf("package %q has no Filename in %s index", target, ref.Arch)
 	}
 	resolved := strings.TrimRight(ref.Mirror, "/") + "/" + strings.TrimLeft(filename, "/")
+	digest := strings.ToLower(stanza["SHA256"])
+	if digest == "" {
+		return "", "", fmt.Errorf("package %q has no SHA256 in %s index", target, ref.Arch)
+	}
 	slog.Debug("resolved debian package", "via", ref.Via, "abi", abi, "package", target, "url", resolved)
-	return resolved, nil
+	return resolved, digest, nil
 }
 
 // fetchPackagesIndex downloads and decompresses the binary-<arch> "Packages"

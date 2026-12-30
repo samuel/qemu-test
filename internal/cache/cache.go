@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -115,6 +116,9 @@ func firstErr(a, b error) error {
 	return b
 }
 
+// ErrNotFound reports that the remote has no artifact at the URL.
+var ErrNotFound = errors.New("404 Not Found")
+
 // FetchKernel returns the on-disk path to the kernel at rawURL. See FetchToCache
 // for the caching and refresh semantics; a nil client uses http.DefaultClient.
 func FetchKernel(ctx context.Context, client *http.Client, rawURL, cacheDir string, refresh bool) (string, error) {
@@ -173,6 +177,8 @@ func FetchToCache(ctx context.Context, client *http.Client, rawURL, cacheDir str
 		return bodyPath, nil
 	case http.StatusOK:
 		// fall through to download
+	case http.StatusNotFound:
+		return "", fmt.Errorf("download %s %q: %w", kind, rawURL, ErrNotFound)
 	default:
 		return "", fmt.Errorf("download %s %q: unexpected status %s", kind, rawURL, resp.Status)
 	}

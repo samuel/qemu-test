@@ -588,7 +588,8 @@ a selection mode.
 
 - `"url"`: an `http(s)` URL, downloaded and cached. Any other value is read as a local file
   path, so you can repack local artifacts too.
-- `"debian"`: a Debian package resolved from a repository's package index (see below).
+- `"debian"`: a Debian package resolved from a repository's package index and checked against the
+  index's SHA-256 (see below).
 - `"freebsd"`: a FreeBSD pkgbase package resolved from the newest release's package index (see
   below).
 - `"openbsd"`: a file of the newest OpenBSD release, checked against the release's `SHA256`

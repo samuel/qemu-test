@@ -58,13 +58,13 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 	out := make(map[string]entry)
 	for _, src := range cfg.Sources {
 		// A Debian, FreeBSD, or OpenBSD source has no fixed URL; resolve it
-		// against the repo index first. An OpenBSD release also lists each
+		// against the repo index first. Debian and OpenBSD also list each
 		// file's digest.
 		var resolved, wantSHA string
 		var err error
 		switch {
 		case src.Debian != nil:
-			resolved, err = resolveDebianURL(ctx, client, src.Debian, cacheDir, refresh)
+			resolved, wantSHA, err = resolveDebianURL(ctx, client, src.Debian, cacheDir, refresh)
 		case src.FreeBSD != nil:
 			resolved, err = resolveFreeBSDPkgURL(ctx, client, src.FreeBSD, cacheDir, refresh)
 		case src.OpenBSD != nil:
@@ -78,6 +78,9 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 		}
 		local, err := fetchSource(ctx, client, src.URL, cacheDir, refresh)
 		if err != nil {
+			if resolved != "" && !refresh && errors.Is(err, cache.ErrNotFound) {
+				return fmt.Errorf("%w (a cached index may be out of date; retry with -refresh)", err)
+			}
 			return err
 		}
 		if wantSHA != "" {
