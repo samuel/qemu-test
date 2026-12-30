@@ -494,7 +494,7 @@ type BootConfig struct {
 //
 // A Linux guest boots its kernel and initramfs directly. A BSD guest boots
 // edk2 from pflash, which runs the loader from the boot disk. OpenBSD's disk is
-// its read-only root image.
+// its root image, writable for the swap partition.
 func (a Arch) BootArgs(c BootConfig) []string {
 	var args []string
 	if a.GOOS == "linux" {
@@ -509,11 +509,7 @@ func (a Arch) BootArgs(c BootConfig) []string {
 		if c.FirmwarePath != "" {
 			args = append(args, "-drive", "if=pflash,format=raw,readonly=on,file="+c.FirmwarePath)
 		}
-		disk := "if=virtio,format=raw,file=" + c.DiskPath
-		if a.GOOS == "openbsd" {
-			disk = "if=virtio,format=raw,readonly=on,file=" + c.DiskPath
-		}
-		args = append(args, "-drive", disk)
+		args = append(args, "-drive", "if=virtio,format=raw,file="+c.DiskPath)
 		if c.CopyOutPath != "" {
 			args = append(args, "-drive", "if=virtio,format=raw,file="+c.CopyOutPath)
 		}

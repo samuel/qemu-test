@@ -73,8 +73,9 @@ const espName = "efiboot.img"
 // image carrying the loader, with an MBR and an OpenBSD disklabel in its
 // system area. The firmware boots the loader from the MBR's EFI partition; the
 // loader and kernel find the root through the disklabel, whose partition a is
-// the ISO 9660 filesystem over the whole image and whose random DUID lets the
-// kernel identify its root disk. workDir is scratch space.
+// the ISO 9660 filesystem and whose random DUID lets the kernel identify its
+// root disk. After the filesystem comes a sparse swap partition, b, which the
+// kernel turns on at boot, so the disk must be attached writable. workDir is scratch space.
 func BuildOpenBSDImage(out string, img OpenBSDImage, workDir string) error {
 	esp := filepath.Join(workDir, espName)
 	if err := BuildESP(esp, []ImageFile{{Name: "EFI/BOOT/" + img.EFIBoot, Src: img.Loader}}); err != nil {
@@ -111,11 +112,15 @@ func BuildOpenBSDImage(out string, img OpenBSDImage, workDir string) error {
 	for duid == [8]byte{} {
 		_, _ = rand.Read(duid[:]) //nolint:errcheck // never fails
 	}
-	sectors := uint32(size / sectorSize)
+	isoSectors := uint32(size / sectorSize)
+	if err := f.Truncate(size + swapSectors*sectorSize); err != nil {
+		_ = f.Close() //nolint:errcheck // the truncate error is the one to report
+		return err
+	}
 	espStart := extents[espName] * (isoBlock / sectorSize)
 	sysArea := make([]byte, labelSector*sectorSize+labelSize)
 	copy(sysArea, openbsdMBR(espStart, uint32(st.Size()/sectorSize)))
-	copy(sysArea[labelSector*sectorSize:], openbsdLabel(sectors, duid))
+	copy(sysArea[labelSector*sectorSize:], openbsdLabel(isoSectors, duid))
 	if _, err := f.WriteAt(sysArea, 0); err != nil {
 		_ = f.Close() //nolint:errcheck // the write error is the one to report
 		return err
@@ -134,8 +139,15 @@ const (
 	labelPartitions  = 16
 	labelSize        = 148 + 16*labelPartitions
 	disklabelMagic   = 0x82564557
+	fsSwap           = 1  // FS_SWAP
 	fsISO9660        = 12 // FS_ISO9660
 )
+
+// swapSectors is the size of the swap partition, 64 MiB. It is there because
+// OpenBSD treats having no swap as swap being full: a page fault that fails for
+// a moment then kills the process (SIGKILL) instead of being tried again, which
+// happened to about one in five programs' first child process on arm64.
+const swapSectors = 64 << 20 / sectorSize
 
 // openbsdMBR returns a master boot record with an OpenBSD partition (type 0xa6)
 // holding the disklabel and an EFI system partition (type 0xef) over the ESP
@@ -155,9 +167,10 @@ func openbsdMBR(espStart, espSectors uint32) []byte {
 }
 
 // openbsdLabel returns an OpenBSD disklabel (struct disklabel, little-endian)
-// for a disk of the given sectors: partition a is ISO 9660 over the whole disk
-// and c is the raw disk.
-func openbsdLabel(sectors uint32, duid [8]byte) []byte {
+// for a disk with an ISO 9660 filesystem of isoSectors (partition a) followed by
+// swap (b). Partition c is the raw disk.
+func openbsdLabel(isoSectors uint32, duid [8]byte) []byte {
+	sectors := isoSectors + swapSectors
 	l := make([]byte, labelSize)
 	le := binary.LittleEndian
 	le.PutUint32(l[0:], disklabelMagic)
@@ -175,13 +188,15 @@ func openbsdLabel(sectors uint32, duid [8]byte) []byte {
 	le.PutUint16(l[114:], 1)      // d_version
 	le.PutUint32(l[132:], disklabelMagic)
 	le.PutUint16(l[138:], labelPartitions)
-	part := func(i int, size uint32, fstype byte) {
+	part := func(i int, start, size uint32, fstype byte) {
 		p := l[148+16*i:]
 		le.PutUint32(p[0:], size)
+		le.PutUint32(p[4:], start)
 		p[12] = fstype
 	}
-	part(0, sectors, fsISO9660)
-	part(2, sectors, 0)
+	part(0, 0, isoSectors, fsISO9660)
+	part(1, isoSectors, swapSectors, fsSwap)
+	part(2, 0, sectors, 0)
 	le.PutUint16(l[136:], labelChecksum(l))
 	return l
 }

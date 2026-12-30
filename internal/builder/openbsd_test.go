@@ -39,6 +39,7 @@ func TestBuildOpenBSDImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	sectors := uint32(len(img) / sectorSize)
+	isoSectors := sectors - swapSectors
 	le := binary.LittleEndian
 
 	// MBR: the OpenBSD partition holding the label, and the EFI partition.
@@ -54,7 +55,7 @@ func TestBuildOpenBSDImage(t *testing.T) {
 		t.Errorf("MBR entry 0 = %#x %d+%d, want 0xa6 2+62", typ, start, n)
 	}
 	typ, espStart, espSectors := part(1)
-	if typ != 0xef || espStart < isoSystemBlocks*isoBlock/sectorSize || espStart+espSectors > sectors {
+	if typ != 0xef || espStart < isoSystemBlocks*isoBlock/sectorSize || espStart+espSectors > isoSectors {
 		t.Errorf("MBR entry 1 = %#x %d+%d, want 0xef inside the image", typ, espStart, espSectors)
 	}
 
@@ -76,8 +77,11 @@ func TestBuildOpenBSDImage(t *testing.T) {
 	if got := le.Uint32(l[60:]); got != sectors {
 		t.Errorf("d_secperunit = %d, want %d", got, sectors)
 	}
-	if size, off, fstype := le.Uint32(l[148:]), le.Uint32(l[152:]), l[160]; size != sectors || off != 0 || fstype != fsISO9660 {
-		t.Errorf("partition a = %d+%d type %d, want 0+%d ISO 9660", off, size, fstype, sectors)
+	if size, off, fstype := le.Uint32(l[148:]), le.Uint32(l[152:]), l[160]; size != isoSectors || off != 0 || fstype != fsISO9660 {
+		t.Errorf("partition a = %d+%d type %d, want 0+%d ISO 9660", off, size, fstype, isoSectors)
+	}
+	if size, off, fstype := le.Uint32(l[164:]), le.Uint32(l[168:]), l[176]; size != swapSectors || off != isoSectors || fstype != fsSwap {
+		t.Errorf("partition b = %d+%d type %d, want %d+%d swap", off, size, fstype, isoSectors, swapSectors)
 	}
 
 	// The ISO filesystem over the whole image, and the ESP inside it.

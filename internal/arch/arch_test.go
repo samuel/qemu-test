@@ -106,7 +106,7 @@ func TestBootArgsOpenBSD(t *testing.T) {
 	}{
 		{"amd64", []string{
 			"-drive", "if=pflash,format=raw,readonly=on,file=/fw/code.fd",
-			"-drive", "if=virtio,format=raw,readonly=on,file=/tmp/root.img",
+			"-drive", "if=virtio,format=raw,file=/tmp/root.img",
 			"-machine", "q35",
 			"-serial", "stdio",
 			"-display", "none",
@@ -116,7 +116,7 @@ func TestBootArgsOpenBSD(t *testing.T) {
 		}},
 		{"arm64", []string{
 			"-drive", "if=pflash,format=raw,readonly=on,file=/fw/code.fd",
-			"-drive", "if=virtio,format=raw,readonly=on,file=/tmp/root.img",
+			"-drive", "if=virtio,format=raw,file=/tmp/root.img",
 			"-machine", "virt",
 			"-cpu", "max,sve=off,sme=off",
 			"-serial", "stdio",
@@ -315,7 +315,7 @@ func TestBootArgsOpenBSDCopyOut(t *testing.T) {
 	}
 	got := a.BootArgs(BootConfig{DiskPath: "/tmp/root.img", CopyOutPath: "/tmp/copyout.img"})
 	want := []string{
-		"-drive", "if=virtio,format=raw,readonly=on,file=/tmp/root.img",
+		"-drive", "if=virtio,format=raw,file=/tmp/root.img",
 		"-drive", "if=virtio,format=raw,file=/tmp/copyout.img",
 	}
 	if !reflect.DeepEqual(got[:4], want) {

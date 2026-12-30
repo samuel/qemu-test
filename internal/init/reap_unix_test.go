@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
-	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -74,22 +73,11 @@ func TestRunReapedLeftProcess(t *testing.T) {
 	for _, want := range []int{0, 1} {
 		t.Run(strconv.Itoa(want), func(t *testing.T) {
 			var out bytes.Buffer
-			var start time.Time
-			var code int
-			var err error
-			for range 3 {
-				out.Reset()
-				cmd := exec.Command(os.Args[0])
-				cmd.Env = append(os.Environ(), leaveEnv+"="+strconv.Itoa(want))
-				cmd.Stdout = &out
-				start = time.Now()
-				code, err = runReaped(cmd, 500*time.Millisecond)
-				// An OpenBSD guest sometimes kills a process as it starts, soon after boot.
-				if runtime.GOOS != "openbsd" || err == nil || err.Error() != "signal: killed" {
-					break
-				}
-				t.Log("killed at start; trying again")
-			}
+			cmd := exec.Command(os.Args[0])
+			cmd.Env = append(os.Environ(), leaveEnv+"="+strconv.Itoa(want))
+			cmd.Stdout = &out
+			start := time.Now()
+			code, err := runReaped(cmd, 500*time.Millisecond)
 			if err != nil || code != want {
 				t.Errorf("runReaped = %d, %v, want %d, nil", code, err, want)
 			}
