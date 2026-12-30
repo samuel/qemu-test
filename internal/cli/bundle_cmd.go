@@ -53,7 +53,7 @@ func bundleCommand(args []string) int {
 func bundleUsage(fs *flag.FlagSet) func() {
 	return func() {
 		out := fs.Output()
-		_, _ = fmt.Fprint(out, `qemu-test bundle assembles a boot bundle (.tgz) from files and archives.
+		_, _ = fmt.Fprint(out, `qemu-test bundle assembles a boot bundle or a root image (.tgz) from files and archives.
 
 Usage:
   qemu-test bundle -config <config.json> -o <bundle.tgz> [flags]

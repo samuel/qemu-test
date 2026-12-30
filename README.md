@@ -413,6 +413,31 @@ the guest's architecture. `-rootfs.mode` picks how it reaches the guest:
 qemu-test bundle -config root.json -o root.tgz && qemu-test -rootfs root.tgz pkg.test
 ```
 
+It can also make one from [Debian packages](#debian-packages), with only what a test needs. This one has a
+shell:
+
+```json
+{
+  "sources": [
+    {"debian": {"mirror": "https://deb.debian.org/debian", "suite": "trixie", "component": "main", "arch": "arm64", "package": "base-files"},
+     "archive": true, "files": {"**": "/"}},
+    {"debian": {"mirror": "https://deb.debian.org/debian", "suite": "trixie", "component": "main", "arch": "arm64", "package": "base-passwd"},
+     "archive": true, "files": {"usr/share/base-passwd/passwd.master": "etc/passwd", "usr/share/base-passwd/group.master": "etc/group"}},
+    {"debian": {"mirror": "https://deb.debian.org/debian", "suite": "trixie", "component": "main", "arch": "arm64", "package": "dash"},
+     "archive": true, "files": {"**": "/"}},
+    {"debian": {"mirror": "https://deb.debian.org/debian", "suite": "trixie", "component": "main", "arch": "arm64", "package": "libc6"},
+     "archive": true, "files": {"**": "/"}}
+  ]
+}
+```
+
+- `base-files` has the base directories, the `/bin` and `/lib` links, and `/etc/os-release`. `base-passwd` has
+  the users and groups.
+- Dependencies are not added. List each library package yourself: `Depends` on the package's page at
+  packages.debian.org names them. Without one, the program fails to start and names the missing library.
+- Packages' install scripts don't run. What they would create, such as users, links in
+  `/etc/alternatives`, and the state of services, is up to the config, `-file`, or the test.
+
 ### Extra guest files
 
 Without a root image, a Linux guest's root filesystem is almost empty: there is no `/etc/passwd`, for
@@ -698,13 +723,25 @@ earlier source is placed at the symlink's target.
 
 ### Debian packages
 
-A Debian pool `.deb` URL embeds an exact kernel version, so it goes stale. A `debian` block
-resolves the current version instead: the bundler fetches the suite's
-`binary-<arch>/Packages` index, reads the **meta-package** named by `via`, finds the current
-kernel ABI from the dependency matching `abiDep`'s `{abi}` placeholder, substitutes that ABI
-into `package`, and downloads that package's `.deb`. The suite stays pinned while the version
-within it tracks the latest, picked up on `-refresh`. All seven fields are required. The
-default `amd64` bundle is:
+A Debian pool `.deb` URL embeds an exact version, so it goes stale. A `debian` block resolves the current
+version instead: the bundler finds the package in the suite's `binary-<arch>/Packages` index, downloads its
+`.deb`, and checks it against the index's SHA-256. The suite stays pinned while the version within it tracks
+the latest, picked up on `-refresh`. `mirror`, `suite`, `component`, `arch`, and `package` are required.
+`arch` is Debian's name, such as `armhf` for `arm`.
+
+```json
+{
+  "debian": {"mirror": "https://deb.debian.org/debian", "suite": "trixie", "component": "main", "arch": "arm64", "package": "dash"},
+  "archive": true,
+  "files": {"**": "/"}
+}
+```
+
+Several such sources make a [root image](#root-images).
+
+A kernel package has the kernel ABI in its name, which changes with each update. For those, `via` names a
+**meta-package**, and `abiDep` the dependency of it that contains the current ABI, at the `{abi}`
+placeholder. The ABI then replaces `{abi}` in `package`. The default `amd64` bundle is:
 
 ```json
 {

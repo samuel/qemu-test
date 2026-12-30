@@ -16,7 +16,7 @@ func TestRootFS(t *testing.T) {
 	if id == "" {
 		t.Skip("GUESTTEST_ROOTFS is not set")
 	}
-	out, err := exec.Command("/bin/sh", "-c", ". /etc/os-release && echo $ID && echo x > /usr/written && cat /usr/written").CombinedOutput()
+	out, err := exec.Command("/bin/sh", "-c", ". /etc/os-release && echo $ID && echo x > /usr/written && read line < /usr/written && echo $line").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}

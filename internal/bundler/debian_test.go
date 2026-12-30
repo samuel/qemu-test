@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"samuelks.com/qemu-test/internal/cache"
@@ -198,6 +199,47 @@ func sha256Hex(b []byte) string {
 
 // TestBundleDebianDigest covers a package that does not match its index: a bad
 // or missing digest, and an index older than the mirror, whose package is gone.
+func TestBundleDebianPackages(t *testing.T) {
+	debs := map[string][]byte{
+		"/pool/tool.deb": debBytes(t, "data.tar.xz", xzBytes(t, tarBytes(t, false, map[string]string{"./usr/bin/tool": "tool"}))),
+		"/pool/lib.deb":  debBytes(t, "data.tar.xz", xzBytes(t, tarBytes(t, false, map[string]string{"./usr/lib/lib.so": "lib"}))),
+	}
+	index := xzBytes(t, []byte(strings.Join([]string{
+		"Package: tool", "Filename: pool/tool.deb", "SHA256: " + sha256Hex(debs["/pool/tool.deb"]), "",
+		"Package: lib", "Filename: pool/lib.deb", "SHA256: " + sha256Hex(debs["/pool/lib.deb"]), "",
+	}, "\n")))
+	var indexRequests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/dists/trixie/main/binary-arm64/Packages.xz" {
+			indexRequests.Add(1)
+			_, _ = w.Write(index)
+			return
+		}
+		_, _ = w.Write(debs[r.URL.Path])
+	}))
+	defer srv.Close()
+
+	var cfg Config
+	for _, name := range []string{"tool", "lib"} {
+		cfg.Sources = append(cfg.Sources, Source{
+			Debian:  &DebianRef{Mirror: srv.URL, Suite: "trixie", Component: "main", Arch: "arm64", Package: name},
+			Archive: true,
+			Files:   map[string]string{"**": "/"},
+		})
+	}
+	out := filepath.Join(t.TempDir(), "root.tgz")
+	if err := Bundle(t.Context(), &cfg, out, t.TempDir(), true); err != nil {
+		t.Fatal(err)
+	}
+	got := extractBundle(t, out)
+	if len(got) != 2 || got["usr/bin/tool"] != "tool" || got["usr/lib/lib.so"] != "lib" {
+		t.Errorf("bundle = %v", got)
+	}
+	if n := indexRequests.Load(); n != 1 {
+		t.Errorf("fetched the index %d times, want once", n)
+	}
+}
+
 func TestBundleDebianDigest(t *testing.T) {
 	const pool = "pool/x.deb"
 	deb := debBytes(t, "data.tar.xz", xzBytes(t, tarBytes(t, false, map[string]string{"./boot/vmlinuz-1": "KERNEL"})))
@@ -270,6 +312,7 @@ func TestBundleDebianResolveErrors(t *testing.T) {
 	}{
 		"missing meta-package":  {ref(func(d *DebianRef) { d.Via = "linux-image-nope" }), "not found"},
 		"missing target stanza": {ref(func(*DebianRef) {}), "not found"},
+		"missing plain package": {ref(func(d *DebianRef) { d.Via, d.AbiDep, d.Package = "", "", "nope" }), `package "nope" not found`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -285,7 +328,10 @@ func TestBundleDebianResolveErrors(t *testing.T) {
 func TestLoadConfigDebianValidation(t *testing.T) {
 	cases := map[string]string{
 		"url and debian together": `{"sources": [{"url": "u", "debian": {"mirror":"m","suite":"s","component":"c","arch":"a","via":"v","abiDep":"x-{abi}","package":"p-{abi}"}, "dst": "v"}]}`,
-		"debian missing field":    `{"sources": [{"debian": {"mirror":"m","suite":"s","component":"c","arch":"a","via":"v","package":"p-{abi}"}, "dst": "v"}]}`,
+		"placeholder without via": `{"sources": [{"debian": {"mirror":"m","suite":"s","component":"c","arch":"a","package":"p-{abi}"}, "dst": "v"}]}`,
+		"abiDep without via":      `{"sources": [{"debian": {"mirror":"m","suite":"s","component":"c","arch":"a","abiDep":"x-{abi}","package":"p"}, "dst": "v"}]}`,
+		"no package":              `{"sources": [{"debian": {"mirror":"m","suite":"s","component":"c","arch":"a"}, "dst": "v"}]}`,
+		"via without abiDep":      `{"sources": [{"debian": {"mirror":"m","suite":"s","component":"c","arch":"a","via":"v","package":"p-{abi}"}, "dst": "v"}]}`,
 		"abiDep no placeholder":   `{"sources": [{"debian": {"mirror":"m","suite":"s","component":"c","arch":"a","via":"v","abiDep":"x","package":"p-{abi}"}, "dst": "v"}]}`,
 		"package no placeholder":  `{"sources": [{"debian": {"mirror":"m","suite":"s","component":"c","arch":"a","via":"v","abiDep":"x-{abi}","package":"p"}, "dst": "v"}]}`,
 	}
@@ -299,8 +345,12 @@ func TestLoadConfigDebianValidation(t *testing.T) {
 }
 
 func TestLoadConfigDebianValid(t *testing.T) {
-	cfg := `{"sources": [{"debian": {"mirror":"https://m","suite":"trixie","component":"main","arch":"amd64","via":"linux-image-amd64","abiDep":"linux-image-{abi}-amd64","package":"linux-image-{abi}-amd64-unsigned"}, "archive": true, "files": {"boot/vmlinuz-*":"vmlinuz"}}]}`
-	if _, err := LoadConfig(writeConfig(t, cfg)); err != nil {
-		t.Fatalf("loadConfig rejected a valid debian config: %v", err)
+	for _, cfg := range []string{
+		`{"sources": [{"debian": {"mirror":"https://m","suite":"trixie","component":"main","arch":"amd64","package":"bluez"}, "archive": true, "files": {"**":"/"}}]}`,
+		`{"sources": [{"debian": {"mirror":"https://m","suite":"trixie","component":"main","arch":"amd64","via":"linux-image-amd64","abiDep":"linux-image-{abi}-amd64","package":"linux-image-{abi}-amd64-unsigned"}, "archive": true, "files": {"boot/vmlinuz-*":"vmlinuz"}}]}`,
+	} {
+		if _, err := LoadConfig(writeConfig(t, cfg)); err != nil {
+			t.Errorf("loadConfig rejected %s: %v", cfg, err)
+		}
 	}
 }

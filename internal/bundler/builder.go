@@ -62,6 +62,7 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 
 	client := http.DefaultClient
 	out := make(map[string]entry)
+	indexes := make(debianIndexes)
 	for _, src := range cfg.Sources {
 		// A Debian, FreeBSD, or OpenBSD source has no fixed URL; resolve it
 		// against the repo index first. Debian and OpenBSD also list each
@@ -70,7 +71,7 @@ func Bundle(ctx context.Context, cfg *Config, outPath, cacheDir string, refresh 
 		var err error
 		switch {
 		case src.Debian != nil:
-			resolved, wantSHA, err = resolveDebianURL(ctx, client, src.Debian, cacheDir, refresh)
+			resolved, wantSHA, err = resolveDebianURL(ctx, client, src.Debian, indexes, cacheDir, refresh)
 		case src.FreeBSD != nil:
 			resolved, err = resolveFreeBSDPkgURL(ctx, client, src.FreeBSD, cacheDir, refresh)
 		case src.OpenBSD != nil:

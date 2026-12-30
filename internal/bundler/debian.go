@@ -16,31 +16,52 @@ import (
 	"samuelks.com/qemu-test/internal/decompress"
 )
 
-// resolveDebianURL resolves a DebianRef to a concrete .deb URL: it follows the
-// meta-package (Via) to discover the current kernel ABI, substitutes that into
-// the target Package name, and returns mirror+Filename and the SHA-256 digest from
-// that stanza. The index download is cached like any other source.
-func resolveDebianURL(ctx context.Context, client *http.Client, ref *DebianRef, cacheDir string, refresh bool) (string, string, error) {
-	raw, err := fetchPackagesIndex(ctx, client, ref, cacheDir, refresh)
+// debianIndexes holds the parsed Packages indexes of one build by URL, since many
+// sources can name packages of the same index.
+type debianIndexes map[string]map[string]map[string]string
+
+// load returns the index that lists ref's package, fetching it on first use. The
+// download is cached like any other source.
+func (x debianIndexes) load(ctx context.Context, client *http.Client, ref *DebianRef, cacheDir string, refresh bool) (map[string]map[string]string, error) {
+	base := ref.indexURL()
+	if pkgs, ok := x[base]; ok {
+		return pkgs, nil
+	}
+	raw, err := fetchPackagesIndex(ctx, client, base, cacheDir, refresh)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	pkgs, err := parsePackages(raw)
 	if err != nil {
+		return nil, err
+	}
+	x[base] = pkgs
+	return pkgs, nil
+}
+
+// resolveDebianURL resolves a DebianRef to a concrete .deb URL and the SHA-256
+// digest from the package's index stanza. With Via set, it first follows that
+// meta-package to the current kernel ABI and substitutes it into Package.
+func resolveDebianURL(ctx context.Context, client *http.Client, ref *DebianRef, indexes debianIndexes, cacheDir string, refresh bool) (string, string, error) {
+	pkgs, err := indexes.load(ctx, client, ref, cacheDir, refresh)
+	if err != nil {
 		return "", "", err
 	}
-	meta, ok := pkgs[ref.Via]
-	if !ok {
-		return "", "", fmt.Errorf("meta-package %q not found in %s/%s %s index", ref.Via, ref.Suite, ref.Component, ref.Arch)
+	target := ref.Package
+	if ref.Via != "" {
+		meta, ok := pkgs[ref.Via]
+		if !ok {
+			return "", "", fmt.Errorf("meta-package %q not found in %s/%s %s index", ref.Via, ref.Suite, ref.Component, ref.Arch)
+		}
+		abi, err := extractABI(meta["Depends"], ref.AbiDep)
+		if err != nil {
+			return "", "", fmt.Errorf("meta-package %q: %w", ref.Via, err)
+		}
+		target = strings.ReplaceAll(ref.Package, abiPlaceholder, abi)
 	}
-	abi, err := extractABI(meta["Depends"], ref.AbiDep)
-	if err != nil {
-		return "", "", fmt.Errorf("meta-package %q: %w", ref.Via, err)
-	}
-	target := strings.ReplaceAll(ref.Package, abiPlaceholder, abi)
 	stanza, ok := pkgs[target]
 	if !ok {
-		return "", "", fmt.Errorf("package %q (abi %q) not found in %s index", target, abi, ref.Arch)
+		return "", "", fmt.Errorf("package %q not found in %s/%s %s index", target, ref.Suite, ref.Component, ref.Arch)
 	}
 	filename := stanza["Filename"]
 	if filename == "" {
@@ -51,15 +72,20 @@ func resolveDebianURL(ctx context.Context, client *http.Client, ref *DebianRef, 
 	if digest == "" {
 		return "", "", fmt.Errorf("package %q has no SHA256 in %s index", target, ref.Arch)
 	}
-	slog.Debug("resolved debian package", "via", ref.Via, "abi", abi, "package", target, "url", resolved)
+	slog.Debug("resolved debian package", "via", ref.Via, "package", target, "url", resolved)
 	return resolved, digest, nil
 }
 
-// fetchPackagesIndex downloads and decompresses the binary-<arch> "Packages"
-// index for the ref's suite/component, trying .xz then falling back to .gz.
-func fetchPackagesIndex(ctx context.Context, client *http.Client, ref *DebianRef, cacheDir string, refresh bool) ([]byte, error) {
-	base := fmt.Sprintf("%s/dists/%s/%s/binary-%s/Packages",
-		strings.TrimRight(ref.Mirror, "/"), ref.Suite, ref.Component, ref.Arch)
+// indexURL returns the URL of the binary-<arch> "Packages" index for the ref's
+// suite and component, without a compression suffix.
+func (d *DebianRef) indexURL() string {
+	return fmt.Sprintf("%s/dists/%s/%s/binary-%s/Packages",
+		strings.TrimRight(d.Mirror, "/"), d.Suite, d.Component, d.Arch)
+}
+
+// fetchPackagesIndex downloads and decompresses the "Packages" index at base,
+// trying .xz then falling back to .gz.
+func fetchPackagesIndex(ctx context.Context, client *http.Client, base, cacheDir string, refresh bool) ([]byte, error) {
 	var lastErr error
 	for _, ext := range []string{".xz", ".gz"} {
 		path, err := cache.FetchToCache(ctx, client, base+ext, cacheDir, refresh, "package index")

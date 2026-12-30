@@ -32,16 +32,17 @@ type Source struct {
 }
 
 // DebianRef resolves a source URL from a Debian repository's "Packages" index
-// rather than pinning a kernel version, so a bundle tracks the suite's latest
-// point release. See resolveDebianURL.
+// rather than pinning a version, so a bundle tracks the suite's latest point
+// release. A kernel package has its ABI in its name, which Via and AbiDep find;
+// other packages leave both empty. See resolveDebianURL.
 type DebianRef struct {
-	Mirror    string `json:"mirror"`    // repository root, e.g. https://deb.debian.org/debian
-	Suite     string `json:"suite"`     // release suite, e.g. trixie or unstable
-	Component string `json:"component"` // archive component, e.g. main
-	Arch      string `json:"arch"`      // Debian architecture, e.g. amd64, arm64, ppc64
-	Via       string `json:"via"`       // meta-package whose Depends names the current ABI
-	AbiDep    string `json:"abiDep"`    // dependency template, e.g. linux-image-{abi}-amd64
-	Package   string `json:"package"`   // target package template, {abi} substituted
+	Mirror    string `json:"mirror"`           // repository root, e.g. https://deb.debian.org/debian
+	Suite     string `json:"suite"`            // release suite, e.g. trixie or unstable
+	Component string `json:"component"`        // archive component, e.g. main
+	Arch      string `json:"arch"`             // Debian architecture, e.g. amd64, arm64, ppc64
+	Via       string `json:"via,omitempty"`    // meta-package whose Depends names the current ABI
+	AbiDep    string `json:"abiDep,omitempty"` // dependency template, e.g. linux-image-{abi}-amd64
+	Package   string `json:"package"`          // package name, {abi} substituted when Via is set
 }
 
 // label identifies the source in error and log messages; a Debian, FreeBSD, or
@@ -82,11 +83,20 @@ func (s Source) locations() int {
 func (d *DebianRef) validate() error {
 	for _, f := range []struct{ name, val string }{
 		{"mirror", d.Mirror}, {"suite", d.Suite}, {"component", d.Component},
-		{"arch", d.Arch}, {"via", d.Via}, {"abiDep", d.AbiDep}, {"package", d.Package},
+		{"arch", d.Arch}, {"package", d.Package},
 	} {
 		if f.val == "" {
 			return fmt.Errorf("%s is required", f.name)
 		}
+	}
+	if (d.Via == "") != (d.AbiDep == "") {
+		return errors.New("via and abiDep must be set together")
+	}
+	if d.Via == "" {
+		if strings.Contains(d.Package, abiPlaceholder) {
+			return fmt.Errorf("package %q has the %s placeholder, which needs via and abiDep", d.Package, abiPlaceholder)
+		}
+		return nil
 	}
 	if !strings.Contains(d.AbiDep, abiPlaceholder) {
 		return fmt.Errorf("abiDep %q must contain the %s placeholder", d.AbiDep, abiPlaceholder)
