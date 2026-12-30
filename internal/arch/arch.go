@@ -348,6 +348,10 @@ func freebsdBundleConfig(pkgArch string) *bundler.Config {
 	}
 }
 
+// noBootWait makes the arm64 edk2 firmware start the loader at once. It otherwise
+// waits 5 s for a key press; the amd64 firmware does not.
+var noBootWait = []string{"-boot", "menu=on,splash-time=0"}
+
 // freebsdArches is the registry of FreeBSD guests keyed by GOARCH. edk2 runs the
 // FreeBSD loader, which boots the kernel; Console is the loader's console.
 var freebsdArches = map[string]Arch{
@@ -370,6 +374,7 @@ var freebsdArches = map[string]Arch{
 		Console:      "efi",
 		Firmware:     "edk2-aarch64-code.fd",
 		EFIBoot:      "BOOTAA64.EFI",
+		ExtraArgs:    noBootWait,
 		BundleConfig: freebsdBundleConfig("aarch64"),
 	},
 }
@@ -425,6 +430,7 @@ var openbsdArches = map[string]Arch{
 		CPU:          "max,sve=off,sme=off", // the OpenBSD kernel faults on SVE and SME
 		Firmware:     "edk2-aarch64-code.fd",
 		EFIBoot:      "BOOTAA64.EFI",
+		ExtraArgs:    noBootWait,
 		BundleConfig: openbsdBundleConfig("arm64", "BOOTAA64.EFI"),
 	},
 }

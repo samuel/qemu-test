@@ -70,6 +70,7 @@ func TestBootArgsFreeBSD(t *testing.T) {
 			"-no-reboot",
 			"-device", "virtio-rng-pci",
 			"-qmp", "unix:/tmp/q,server=on,wait=off",
+			"-boot", "menu=on,splash-time=0",
 		}},
 	}
 	for _, tt := range tests {
@@ -123,6 +124,7 @@ func TestBootArgsOpenBSD(t *testing.T) {
 			"-no-reboot",
 			"-device", "virtio-rng-pci",
 			"-qmp", "unix:/tmp/q,server=on,wait=off",
+			"-boot", "menu=on,splash-time=0",
 		}},
 	}
 	for _, tt := range tests {

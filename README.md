@@ -460,7 +460,7 @@ Limitations:
 - **No `-append` or `-kernel`.**
 - The root image is held in guest memory, so a very large test binary needs more `-mem`; the
   tool warns when it is a quarter of `-mem` or more. arm64 edk2 needs at least 128 MB.
-- A run takes about 11 s under TCG emulation and 8 s with hvf (KVM is untested with FreeBSD guests).
+- A run takes about 6–11 s under TCG emulation and 3 s with hvf (KVM is untested with FreeBSD guests).
 
 ## OpenBSD guests
 
@@ -520,7 +520,7 @@ Limitations:
 - **Shares are copies**, as described above.
 - **No `-module`, `-append`, or `-kernel`.**
 - `/tmp` and the share directories live in guest RAM, so they count against `-mem`.
-- A run takes about 13 s under TCG emulation and 7 s with hvf (KVM is untested with OpenBSD
+- A run takes about 8–13 s under TCG emulation and 2 s with hvf (KVM is untested with OpenBSD
   guests). The arm64 kernel faults on SVE and SME, so emulation uses `-cpu max,sve=off,sme=off`. A
   hypervisor passes the host's CPU through; if that has SVE or SME, `-accel tcg` avoids them.
 
