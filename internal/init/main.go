@@ -147,7 +147,7 @@ func runBinary() (int, error) {
 		}
 		cmd.Dir = cwd[0]
 	}
-	return runReaped(cmd)
+	return runReaped(cmd, outputWaitDelay)
 }
 
 // testEnvironment builds the environment for the /tests binary with each key at
