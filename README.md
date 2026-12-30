@@ -152,6 +152,11 @@ GOOS=linux go test -c -o pkg.test ./pkg && qemu-test pkg.test -test.run TestFoo 
 | `-qemu.device <dev>` | | Add a qemu `-device`; repeatable |
 | `-qemu.arg <arg>` | | Pass a raw argument to qemu; repeatable |
 
+The `test` wrapper takes relative host paths in `-kernel`, `-bundle`, `-share`, `-file`, and
+`-overlay` from the directory you run it in. With `go test -exec` or `QEMU_TEST_FLAGS`, they start
+in each package's directory, where `go test` runs `qemu-test`; use absolute paths there. Paths inside
+`-qemu.arg` and `-qemu.device` always start in the package's directory.
+
 The `test` wrapper accepts the same flags plus `-os <goos>` and `-arch <goarch>`. `-append`,
 `-kernel`, `-file`, and `-overlay` apply only to Linux guests and are rejected for FreeBSD and OpenBSD. `-module` is
 rejected for OpenBSD, which has no loadable kernel modules.

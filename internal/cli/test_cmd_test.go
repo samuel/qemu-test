@@ -4,6 +4,7 @@ import (
 	"flag"
 	"io"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -30,5 +31,29 @@ func TestDropFlag(t *testing.T) {
 		if got := dropFlag(fs, c.in, "arch"); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("dropFlag(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+func TestAbsPathFlags(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	var vm vmFlags
+	vm.register(fs)
+	args := []string{
+		"-keep", "-bundle", "./boot", "--kernel=vmlinuz", "-kernel", "https://example.com/vmlinuz",
+		"-overlay", "../rootfs", "-overlay=/abs",
+		"-share", "out", "-share", "./out:/out:ro", "-share=/abs:/out",
+		"-file", "a:b:/etc/x", "-env", "bundle=./boot", "-cwd", "ro", "-v",
+	}
+	want := []string{
+		"-keep", "-bundle", "/work/dir/boot", "--kernel=/work/dir/vmlinuz", "-kernel", "https://example.com/vmlinuz",
+		"-overlay", "/work/rootfs", "-overlay=/abs",
+		"-share", "/work/dir/out", "-share", "/work/dir/out:/out:ro", "-share=/abs:/out",
+		"-file", "/work/dir/a:b:/etc/x", "-env", "bundle=./boot", "-cwd", "ro", "-v",
+	}
+	if err := fs.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	if got := absPathFlags(fs, args, "/work/dir"); !slices.Equal(got, want) {
+		t.Errorf("absPathFlags = %q, want %q", got, want)
 	}
 }

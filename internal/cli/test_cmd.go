@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 
 	"samuelks.com/qemu-test/internal/arch"
+	"samuelks.com/qemu-test/internal/cache"
 )
 
 // testCommand implements "qemu-test test": a thin wrapper that runs
@@ -48,6 +50,11 @@ func testCommand(args []string) int {
 	}
 	vmArgs = dropFlag(fs, vmArgs, "os")
 	vmArgs = dropFlag(fs, vmArgs, "arch")
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fail(1, err)
+	}
+	vmArgs = absPathFlags(fs, vmArgs, cwd)
 
 	self, err := os.Executable()
 	if err != nil {
@@ -80,25 +87,83 @@ func defaultGuestOS() string {
 	return "linux"
 }
 
+// flagToken is one flag of a command line: its name, and its one or two
+// arguments ("-x", "-x=v", or "-x" and "v").
+type flagToken struct {
+	name string
+	args []string
+}
+
+// flagTokens splits args, a list of flags already parsed successfully by fs.
+func flagTokens(fs *flag.FlagSet, args []string) []flagToken {
+	var toks []flagToken
+	for i := 0; i < len(args); i++ {
+		n, _, hasValue := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		tok := flagToken{name: n, args: args[i : i+1]}
+		// A flag without an inline value takes the next argument, unless boolean.
+		if f := fs.Lookup(n); !hasValue && f != nil && !isBoolFlag(f) && i+1 < len(args) {
+			tok.args = args[i : i+2]
+			i++
+		}
+		toks = append(toks, tok)
+	}
+	return toks
+}
+
 // dropFlag removes every occurrence of the named flag, with its value, from
-// args, a list of flag tokens already parsed successfully by fs.
+// args, a list of flags already parsed successfully by fs.
 func dropFlag(fs *flag.FlagSet, args []string, name string) []string {
 	var out []string
-	for i := 0; i < len(args); i++ {
-		tok := args[i]
-		n, _, hasValue := strings.Cut(strings.TrimLeft(tok, "-"), "=")
-		// A flag without an inline value takes the next token, unless boolean.
-		var next []string
-		if f := fs.Lookup(n); !hasValue && f != nil && !isBoolFlag(f) && i+1 < len(args) {
-			i++
-			next = args[i : i+1]
+	for _, tok := range flagTokens(fs, args) {
+		if tok.name != name {
+			out = append(out, tok.args...)
 		}
-		if n == name {
-			continue
-		}
-		out = append(append(out, tok), next...)
 	}
 	return out
+}
+
+// absPathFlags makes the relative host paths in args, a list of flags already
+// parsed successfully by fs, absolute from dir. go test runs the -exec program
+// in each package's directory, where they would name other files.
+func absPathFlags(fs *flag.FlagSet, args []string, dir string) []string {
+	var out []string
+	for _, tok := range flagTokens(fs, args) {
+		if len(tok.args) == 2 {
+			out = append(out, tok.args[0], absPathValue(tok.name, tok.args[1], dir))
+		} else if flagName, v, ok := strings.Cut(tok.args[0], "="); ok {
+			out = append(out, flagName+"="+absPathValue(tok.name, v, dir))
+		} else {
+			out = append(out, tok.args[0])
+		}
+	}
+	return out
+}
+
+// absPathValue returns the value of the named flag with its host path, if it has
+// one, made absolute from dir.
+func absPathValue(name, value, dir string) string {
+	host, rest := value, ""
+	switch name {
+	case "kernel", "bundle":
+		if cache.IsHTTPURL(value) {
+			return value
+		}
+	case "overlay":
+	case "share": // hostdir[:guestpath][:ro]
+		if i := strings.Index(value, ":"); i >= 0 {
+			host, rest = value[:i], value[i:]
+		}
+	case "file": // hostfile:/guest/path
+		if i := strings.LastIndex(value, ":"); i >= 0 {
+			host, rest = value[:i], value[i:]
+		}
+	default:
+		return value
+	}
+	if host == "" || filepath.IsAbs(host) {
+		return value
+	}
+	return filepath.Join(dir, host) + rest
 }
 
 func isBoolFlag(f *flag.Flag) bool {
